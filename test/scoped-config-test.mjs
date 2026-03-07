@@ -52,6 +52,7 @@ function loadScopedConfigHelpers (extensionSource) {
 		getConstantLine(extensionSource, "sectionConfigScopes"),
 		getConstantLine(extensionSource, "scopeSelectorNonFileEditors"),
 		getFunctionSource(extensionSource, "isConfigObject"),
+		getFunctionSource(extensionSource, "hasOwn"),
 		getFunctionSource(extensionSource, "normalizeScopedConfig"),
 		"globalThis.__scopedConfigHelpers = {",
 		"\tnormalizeScopedConfig,",
