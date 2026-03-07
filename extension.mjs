@@ -419,6 +419,15 @@ function normalizeScopedConfig (config, isNonFileEditor) {
 	};
 }
 
+function outputWarning (warning, logWarning) {
+	const warningMessage = `${extensionDisplayName}: ${warning}`;
+	if (typeof logWarning === "function") {
+		logWarning(warningMessage);
+		return;
+	}
+	outputLine(warningMessage, false);
+}
+
 function getConfigWorkspaceFolderUri (uri, workspaceFolderUri) {
 	if (workspaceFolderUri) {
 		return workspaceFolderUri;
@@ -431,7 +440,7 @@ function getConfigWorkspaceFolderUri (uri, workspaceFolderUri) {
 }
 
 // Returns rule configuration from user/workspace configuration
-async function getConfig (fs, configuration, uri, workspaceFolderUri) {
+async function getConfig (fs, configuration, uri, workspaceFolderUri, logWarning) {
 	let userWorkspaceConfig = configuration.get(sectionConfig);
 	if (!isConfigObject(userWorkspaceConfig)) {
 		userWorkspaceConfig = {};
@@ -469,7 +478,11 @@ async function getConfig (fs, configuration, uri, workspaceFolderUri) {
 		...userWorkspaceConfig
 	};
 	const isNonFileEditor = Boolean(uri && !schemeFileSystemLike.has(uri.scheme));
-	return normalizeScopedConfig(mergedConfig, isNonFileEditor).config;
+	const normalizedScopedConfig = normalizeScopedConfig(mergedConfig, isNonFileEditor);
+	for (const warning of normalizedScopedConfig.warnings) {
+		outputWarning(warning, logWarning);
+	}
+	return normalizedScopedConfig.config;
 }
 
 // Returns an array of args entries for the config path for the user/workspace
@@ -612,7 +625,7 @@ function lintWorkspace (logString) {
 			logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
 			const fs = new FsWrapper(workspaceFolderUri);
 			const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
-			return getConfig(fs, configuration, undefined, workspaceFolderUri)
+			return getConfig(fs, configuration, undefined, workspaceFolderUri, logString)
 				.then((config) => getOptionsDefault(fs, configuration, config))
 				.then((optionsDefault) => {
 					const parameters = {
