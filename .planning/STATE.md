@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: planning
-stopped_at: Phase 1 context gathered
-last_updated: "2026-03-06T22:08:24.839Z"
+stopped_at: Completed 01-config-compatibility-and-scoped-schema-01-PLAN.md
+last_updated: "2026-03-07T04:32:46.529Z"
 last_activity: 2026-03-06 - Roadmap created and all v1 requirements mapped to phases
 progress:
   total_phases: 4
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  total_plans: 2
+  completed_plans: 1
   percent: 0
 ---
 
@@ -53,6 +53,7 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: Stable
 
 *Updated after each plan completion*
+| Phase 01-config-compatibility-and-scoped-schema P01 | 1 min | 3 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -63,6 +64,8 @@ Recent decisions affecting current work:
 
 - Roadmap uses 4 requirement-derived phases in dependency order: configuration model -> rule resolution -> runtime parity/performance -> verification/docs.
 - Requirement-to-phase mapping is 1:1 at ID level (each requirement appears in exactly one phase).
+- [Phase 01-config-compatibility-and-scoped-schema]: Preserve global-only behavior when scopes is absent by normalizing merged config in getConfig.
+- [Phase 01-config-compatibility-and-scoped-schema]: Emit malformed scoped-entry warnings via existing logger/output paths without interrupting lint runs.
 
 ### Pending Todos
 
@@ -74,6 +77,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-03-06T22:08:24.823Z
-Stopped at: Phase 1 context gathered
-Resume file: .planning/phases/01-config-compatibility-and-scoped-schema/01-CONTEXT.md
+Last session: 2026-03-07T04:32:46.519Z
+Stopped at: Completed 01-config-compatibility-and-scoped-schema-01-PLAN.md
+Resume file: None
