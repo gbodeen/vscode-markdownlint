@@ -11,7 +11,7 @@ Requirements for initial release. Each maps to roadmap phases.
 
 - [x] **CONF-01**: User can keep existing global rule configuration format with no behavior change
 - [x] **CONF-02**: User can define glob-scoped rulesets alongside global rules in the same config
-- [ ] **CONF-03**: Glob-scoped rules are evaluated using the project's current parser/matcher behavior
+- [x] **CONF-03**: Glob-scoped rules are evaluated using the project's current parser/matcher behavior
 - [x] **CONF-04**: Malformed glob-scoped entries are ignored safely and surfaced as non-fatal warnings
 
 ### Rule Resolution
@@ -65,7 +65,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 |-------------|-------|--------|
 | CONF-01 | Phase 1 | Complete |
 | CONF-02 | Phase 1 | Complete |
-| CONF-03 | Phase 1 | Pending |
+| CONF-03 | Phase 1 | Complete |
 | CONF-04 | Phase 1 | Complete |
 | RESO-01 | Phase 2 | Pending |
 | RESO-02 | Phase 2 | Pending |
