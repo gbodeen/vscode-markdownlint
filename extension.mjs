@@ -419,8 +419,19 @@ function normalizeScopedConfig (config, isNonFileEditor) {
 	};
 }
 
+function getConfigWorkspaceFolderUri (uri, workspaceFolderUri) {
+	if (workspaceFolderUri) {
+		return workspaceFolderUri;
+	}
+	if (uri) {
+		return getDocumentWorkspaceFolderUri(uri);
+	}
+	const workspaceFolders = vscode.workspace.workspaceFolders || [];
+	return workspaceFolders[0]?.uri || null;
+}
+
 // Returns rule configuration from user/workspace configuration
-async function getConfig (fs, configuration, uri) {
+async function getConfig (fs, configuration, uri, workspaceFolderUri) {
 	let userWorkspaceConfig = configuration.get(sectionConfig);
 	if (!isConfigObject(userWorkspaceConfig)) {
 		userWorkspaceConfig = {};
@@ -428,13 +439,14 @@ async function getConfig (fs, configuration, uri) {
 	// Bootstrap extend behavior into readConfig
 	if (userWorkspaceConfig && userWorkspaceConfig.extends) {
 		const userWorkspaceConfigMetadata = configuration.inspect(sectionConfig);
-		const workspaceFolderUri = getDocumentWorkspaceFolderUri(uri);
+		const configWorkspaceFolderUri = getConfigWorkspaceFolderUri(uri, workspaceFolderUri);
 		const useHomedir =
 			// eslint-disable-next-line max-len
 			(userWorkspaceConfigMetadata.globalValue && (userWorkspaceConfigMetadata.globalValue.extends === userWorkspaceConfig.extends)) ||
-			(workspaceFolderUri.scheme !== schemeFile);
+			!configWorkspaceFolderUri ||
+			(configWorkspaceFolderUri.scheme !== schemeFile);
 		const homedir = os && os.homedir && os.homedir();
-		const workspaceFolderFsPath = posixPath(workspaceFolderUri.fsPath);
+		const workspaceFolderFsPath = configWorkspaceFolderUri ? posixPath(configWorkspaceFolderUri.fsPath) : "";
 		const extendBase = ((useHomedir && homedir) ? homedir : workspaceFolderFsPath) || "";
 		let expanded = expandTildePath(userWorkspaceConfig.extends, os);
 		if (homedir) {
@@ -528,7 +540,7 @@ async function markdownlintWrapper (document) {
 	const configuration = vscode.workspace.getConfiguration(extensionDisplayName, document.uri);
 	const errorSeverity = getDiagnosticSeverity(configuration, sectionSeverityForError, diagnosticSeverityWarning);
 	const warningSeverity = getDiagnosticSeverity(configuration, sectionSeverityForWarning, diagnosticSeverityInformation);
-	const config = await getConfig(fs, configuration, document.uri);
+	const config = await getConfig(fs, configuration, document.uri, workspaceFolderUri);
 	const directory = independentDocument ?
 		null :
 		posixPath(workspaceFolderUri.fsPath);
@@ -600,7 +612,8 @@ function lintWorkspace (logString) {
 			logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
 			const fs = new FsWrapper(workspaceFolderUri);
 			const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
-			return getOptionsDefault(fs, configuration)
+			return getConfig(fs, configuration, undefined, workspaceFolderUri)
+				.then((config) => getOptionsDefault(fs, configuration, config))
 				.then((optionsDefault) => {
 					const parameters = {
 						fs,
