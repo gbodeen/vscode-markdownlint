@@ -93,12 +93,14 @@ const errorExceptionPrefix = "Exception while linting with markdownlint-cli2:\n"
 const openCommand = "vscode.open";
 const sectionConfig = "config";
 const sectionConfigFile = "configFile";
+const sectionConfigScopes = "scopes";
 const sectionCustomRules = "customRules";
 const sectionFocusMode = "focusMode";
 const sectionLintWorkspaceGlobs = "lintWorkspaceGlobs";
 const sectionRun = "run";
 const sectionSeverityForError = "severityForError";
 const sectionSeverityForWarning = "severityForWarning";
+const scopeSelectorNonFileEditors = "<non-file-editors>";
 const applicationConfigurationSections = [ sectionFocusMode ];
 const throttleDuration = 500;
 const customRuleExtensionPrefixRe = /^\{([^}]+)\}\/(.*)$/iu;
@@ -350,9 +352,79 @@ function getDiagnosticSeverity (configuration, section, fallback) {
 	return vscode.DiagnosticSeverity[value] ?? null;
 }
 
+function isConfigObject (value) {
+	return Boolean(value) && (typeof value === "object") && !Array.isArray(value);
+}
+
+function normalizeScopedConfig (config, isNonFileEditor) {
+	if (!Object.prototype.hasOwnProperty.call(config, sectionConfigScopes)) {
+		return {
+			"config": config,
+			"warnings": []
+		};
+	}
+	const {
+		[sectionConfigScopes]: scopes,
+		...globalConfig
+	} = config;
+	const warnings = [];
+	if ((scopes === undefined) || (scopes === null)) {
+		return {
+			"config": globalConfig,
+			warnings
+		};
+	}
+	if (!isConfigObject(scopes)) {
+		warnings.push(
+			`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}": value must be an object.`
+		);
+		return {
+			"config": globalConfig,
+			warnings
+		};
+	}
+	/** @type {Array<[string, Object.<string, any>]>} */
+	const validScopes = [];
+	for (const [
+		selector,
+		scopeConfig
+	] of Object.entries(scopes)) {
+		if (!isConfigObject(scopeConfig)) {
+			warnings.push(
+				// eslint-disable-next-line max-len
+				`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": value must be an object containing only markdownlint rule settings.`
+			);
+			continue;
+		}
+		if (Object.prototype.hasOwnProperty.call(scopeConfig, sectionConfigScopes)) {
+			warnings.push(
+				// eslint-disable-next-line max-len
+				`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": nested "${sectionConfigScopes}" is not supported.`
+			);
+			continue;
+		}
+		validScopes.push([ selector, scopeConfig ]);
+	}
+	const nonFileScope = isNonFileEditor ?
+		validScopes.find(([ selector ]) => selector === scopeSelectorNonFileEditors)?.[1] :
+		null;
+	return {
+		"config": nonFileScope ?
+			{
+				...globalConfig,
+				...nonFileScope
+			} :
+			globalConfig,
+		warnings
+	};
+}
+
 // Returns rule configuration from user/workspace configuration
 async function getConfig (fs, configuration, uri) {
 	let userWorkspaceConfig = configuration.get(sectionConfig);
+	if (!isConfigObject(userWorkspaceConfig)) {
+		userWorkspaceConfig = {};
+	}
 	// Bootstrap extend behavior into readConfig
 	if (userWorkspaceConfig && userWorkspaceConfig.extends) {
 		const userWorkspaceConfigMetadata = configuration.inspect(sectionConfig);
@@ -380,10 +452,12 @@ async function getConfig (fs, configuration, uri) {
 			// Ignore error
 		}
 	}
-	return {
+	const mergedConfig = {
 		...defaultConfig,
 		...userWorkspaceConfig
 	};
+	const isNonFileEditor = Boolean(uri && !schemeFileSystemLike.has(uri.scheme));
+	return normalizeScopedConfig(mergedConfig, isNonFileEditor).config;
 }
 
 // Returns an array of args entries for the config path for the user/workspace
