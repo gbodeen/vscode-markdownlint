@@ -173,7 +173,8 @@
 			"type": "object",
 			"properties": {
 				"markdownlint.config": {
-					"description": "markdownlint configuration object",
+					"description": "markdownlint configuration object (supports global rules and optional scoped compatibility settings)",
+					"markdownDescription": "markdownlint configuration object. Existing global rule keys continue to work unchanged. Optional `scopes` entries are validated for compatibility; malformed entries are ignored with non-fatal warnings. The reserved selector `<non-file-editors>` can override rules for untitled/non-file editors.",
 					"scope": "resource",
 					"type": "object",
 					"$ref": "https://raw.githubusercontent.com/DavidAnson/markdownlint/v0.40.0/schema/markdownlint-config-schema.json",

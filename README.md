@@ -237,6 +237,31 @@ The configuration above might look like the following in VS Code's user settings
 }
 ```
 
+Optional scoped compatibility settings can be declared with `scopes`:
+
+```json
+{
+    "markdownlint.config": {
+        "MD013": false,
+        "scopes": {
+            "**/*.md": {
+                "MD013": true
+            },
+            "<non-file-editors>": {
+                "MD041": false
+            }
+        }
+    }
+}
+```
+
+When using `scopes`:
+
+* Existing global rule keys remain supported and continue to apply as before.
+* The reserved selector `<non-file-editors>` is used for untitled/non-file editors.
+* Other selectors are validated for compatibility and retained for forward compatibility work.
+* Malformed scope entries are skipped individually and reported as non-fatal warnings.
+
 When using `extends` in this context:
 
 * File paths referenced by `extends` from configuration files within a workspace are resolved relative to that configuration file.
