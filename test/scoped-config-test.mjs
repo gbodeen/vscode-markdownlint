@@ -1,0 +1,174 @@
+// @ts-check
+
+import fs from "node:fs/promises";
+import path from "node:path";
+import vm from "node:vm";
+import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const extensionFilePath = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	"../extension.mjs"
+);
+
+function getConstantLine (source, constantName) {
+	const constantLineRe = new RegExp(`^const ${constantName} = .*;$`, "mu");
+	const constantLineMatch = constantLineRe.exec(source);
+	if (!constantLineMatch) {
+		throw new Error(`Unable to find constant "${constantName}" in extension source.`);
+	}
+	return constantLineMatch[0];
+}
+
+function getFunctionSource (source, functionName) {
+	const functionPrefix = `function ${functionName} `;
+	const functionStartIndex = source.indexOf(functionPrefix);
+	if (functionStartIndex < 0) {
+		throw new Error(`Unable to find function "${functionName}" in extension source.`);
+	}
+	const functionBodyStartIndex = source.indexOf("{", functionStartIndex);
+	if (functionBodyStartIndex < 0) {
+		throw new Error(`Unable to find body start for "${functionName}".`);
+	}
+	let depth = 0;
+	for (let index = functionBodyStartIndex; index < source.length; index++) {
+		const character = source[index];
+		if (character === "{") {
+			depth++;
+		}
+		if (character === "}") {
+			depth--;
+			if (depth === 0) {
+				return source.slice(functionStartIndex, index + 1);
+			}
+		}
+	}
+	throw new Error(`Unable to find body end for "${functionName}".`);
+}
+
+function loadScopedConfigHelpers (extensionSource) {
+	const snippet = [
+		getConstantLine(extensionSource, "sectionConfig"),
+		getConstantLine(extensionSource, "sectionConfigScopes"),
+		getConstantLine(extensionSource, "scopeSelectorNonFileEditors"),
+		getFunctionSource(extensionSource, "isConfigObject"),
+		getFunctionSource(extensionSource, "normalizeScopedConfig"),
+		"globalThis.__scopedConfigHelpers = {",
+		"\tnormalizeScopedConfig,",
+		"\tsectionConfig,",
+		"\tsectionConfigScopes,",
+		"\tscopeSelectorNonFileEditors",
+		"};"
+	].join("\n");
+	const context = vm.createContext({});
+	vm.runInContext(snippet, context);
+	// @ts-ignore
+	return context.__scopedConfigHelpers;
+}
+
+const extensionSource = await fs.readFile(extensionFilePath, "utf8");
+const {
+	normalizeScopedConfig,
+	sectionConfig,
+	sectionConfigScopes,
+	scopeSelectorNonFileEditors
+} = loadScopedConfigHelpers(extensionSource);
+
+describe("scoped-config", () => {
+
+	test("[CONF-01] preserves global-only configuration unchanged", (t) => {
+		t.plan(2);
+		const globalOnlyConfig = {
+			"MD007": {
+				"indent": 4
+			},
+			"MD013": false
+		};
+		const normalized = normalizeScopedConfig(globalOnlyConfig, false);
+		t.assert.deepEqual(normalized.config, globalOnlyConfig);
+		t.assert.deepEqual(normalized.warnings, []);
+	});
+
+	test("[CONF-02] accepts mixed global and scoped configuration", (t) => {
+		t.plan(4);
+		const mixedConfig = {
+			"MD013": false,
+			"MD019": false,
+			[sectionConfigScopes]: {
+				"**/*.md": {
+					"MD019": true
+				},
+				[scopeSelectorNonFileEditors]: {
+					"MD041": false
+				}
+			}
+		};
+		const fileEditorResult = normalizeScopedConfig(mixedConfig, false);
+		const nonFileEditorResult = normalizeScopedConfig(mixedConfig, true);
+		t.assert.deepEqual(fileEditorResult.config, {
+			"MD013": false,
+			"MD019": false
+		});
+		t.assert.deepEqual(fileEditorResult.warnings, []);
+		t.assert.deepEqual(nonFileEditorResult.config, {
+			"MD013": false,
+			"MD019": false,
+			"MD041": false
+		});
+		t.assert.deepEqual(nonFileEditorResult.warnings, []);
+	});
+
+	test("[CONF-03] keeps scope selector interpretation literal", (t) => {
+		t.plan(3);
+		const selectorEdgeCaseConfig = {
+			"MD013": false,
+			[sectionConfigScopes]: {
+				"<non-file-editors >": {
+					"MD019": false
+				},
+				"[unterminated-glob": {
+					"MD041": false
+				},
+				[scopeSelectorNonFileEditors]: {
+					"MD047": false
+				}
+			}
+		};
+		const nonFileEditorResult = normalizeScopedConfig(selectorEdgeCaseConfig, true);
+		t.assert.deepEqual(nonFileEditorResult.warnings, []);
+		t.assert.equal(nonFileEditorResult.config["MD047"], false);
+		t.assert.equal(nonFileEditorResult.config["MD019"], undefined);
+	});
+
+	test("[CONF-04] warns for malformed scoped entries without crashing", (t) => {
+		t.plan(3);
+		const malformedScopedConfig = {
+			"MD013": false,
+			[sectionConfigScopes]: {
+				"broken-entry": true,
+				"nested-scopes": {
+					[sectionConfigScopes]: {
+						"**/*.md": {
+							"MD019": false
+						}
+					}
+				},
+				[scopeSelectorNonFileEditors]: {
+					"MD041": false
+				}
+			}
+		};
+		const nonFileEditorResult = normalizeScopedConfig(malformedScopedConfig, true);
+		t.assert.deepEqual(nonFileEditorResult.config, {
+			"MD013": false,
+			"MD041": false
+		});
+		t.assert.equal(nonFileEditorResult.warnings.length, 2);
+		t.assert.deepEqual(nonFileEditorResult.warnings, [
+			// eslint-disable-next-line max-len
+			`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.broken-entry": value must be an object containing only markdownlint rule settings.`,
+			`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.nested-scopes": nested "${sectionConfigScopes}" is not supported.`
+		]);
+	});
+
+});

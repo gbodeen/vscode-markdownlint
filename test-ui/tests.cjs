@@ -56,6 +56,14 @@ function getDiagnostics (diagnosticChangeEvent, pathEndsWith) {
 	return [];
 }
 
+function getDiagnosticCodeValue (diagnostic) {
+	if (!diagnostic.code) {
+		return "";
+	}
+	// @ts-ignore
+	return diagnostic.code.value || diagnostic.code;
+}
+
 // Open README.md, create 2 violations, verify diagnostics, run fixAll command
 function openLintEditVerifyFixAll () {
 	return testWrapper((resolve, reject, disposables) => {
@@ -260,6 +268,86 @@ function dynamicWorkspaceSettingsChange () {
 	});
 }
 
+// Open README.md, verify mixed scoped config remains compatible and malformed scope is non-fatal
+function scopedConfigCompatibility () {
+	return testWrapper((resolve, reject, disposables) => {
+		const configuration = vscode.workspace.getConfiguration("markdownlint");
+		const mixedScopedConfig = {
+			"MD019": false,
+			"scopes": {
+				"**/*.md": {
+					"MD019": true
+				},
+				"<non-file-editors>": {
+					"MD019": false
+				}
+			}
+		};
+		const malformedScopedConfig = {
+			"MD019": true,
+			"scopes": {
+				"**/*.md": {
+					"MD019": false
+				},
+				"<non-file-editors>": {
+					"MD019": false
+				},
+				"broken-scope": true
+			}
+		};
+		let editedDocument = false;
+		let requestedMalformedConfig = false;
+		let malformedConfigApplied = false;
+		let resetConfig = false;
+		disposables.push(
+			vscode.window.onDidChangeActiveTextEditor((textEditor) => {
+				// eslint-disable-next-line consistent-return
+				callbackWrapper(reject, () => {
+					if (textEditor && !editedDocument) {
+						assert.ok(textEditor.document.uri.path.endsWith("/README.md"));
+						return textEditor.edit((editBuilder) => {
+							// MD019
+							editBuilder.insert(new vscode.Position(0, 1), " ");
+						}).then(() => {
+							editedDocument = true;
+						});
+					}
+				});
+			}),
+			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
+				callbackWrapper(reject, () => {
+					if (!editedDocument) {
+						return;
+					}
+					const diagnostics = getDiagnostics(diagnosticChangeEvent, "/README.md");
+					const hasMd019 = diagnostics.some((diagnostic) => getDiagnosticCodeValue(diagnostic) === "MD019");
+					if (!requestedMalformedConfig) {
+						if (!hasMd019) {
+							requestedMalformedConfig = true;
+							configuration.update("config", malformedScopedConfig, vscode.ConfigurationTarget.Workspace).then(
+								() => {
+									malformedConfigApplied = true;
+								},
+								reject
+							);
+						}
+						return;
+					}
+					if (malformedConfigApplied && hasMd019 && !resetConfig) {
+						resetConfig = true;
+						configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace)
+							.then(resolve, reject);
+					}
+				});
+			})
+		);
+		configuration.update("config", mixedScopedConfig, vscode.ConfigurationTarget.Workspace).then(
+			() => vscode.window.showTextDocument(vscode.Uri.file(path.join(__dirname, "..", "README.md"))),
+			reject
+		).then(noop, reject);
+	});
+}
+
 // Run lintWorkspace command
 function lintWorkspace () {
 	return testWrapper((resolve, reject, disposables) => {
@@ -286,6 +374,7 @@ if (vscode.workspace.workspaceFolders) {
 	tests.push(
 		openEditDiffRevert,
 		dynamicWorkspaceSettingsChange,
+		scopedConfigCompatibility,
 		// Run this last because its diagnostics persist after test completion
 		lintWorkspace
 	);
