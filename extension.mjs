@@ -356,10 +356,16 @@ function isConfigObject (value) {
 	return Boolean(value) && (typeof value === "object") && !Array.isArray(value);
 }
 
+function hasOwn (object, propertyName) {
+	// eslint-disable-next-line prefer-object-has-own
+	return Object.prototype.hasOwnProperty.call(object, propertyName);
+}
+
 function normalizeScopedConfig (config, isNonFileEditor) {
-	if (!Object.prototype.hasOwnProperty.call(config, sectionConfigScopes)) {
+	if (!hasOwn(config, sectionConfigScopes)) {
+		const originalConfig = config;
 		return {
-			"config": config,
+			"config": originalConfig,
 			"warnings": []
 		};
 	}
@@ -394,16 +400,14 @@ function normalizeScopedConfig (config, isNonFileEditor) {
 				// eslint-disable-next-line max-len
 				`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": value must be an object containing only markdownlint rule settings.`
 			);
-			continue;
-		}
-		if (Object.prototype.hasOwnProperty.call(scopeConfig, sectionConfigScopes)) {
+		} else if (hasOwn(scopeConfig, sectionConfigScopes)) {
 			warnings.push(
 				// eslint-disable-next-line max-len
 				`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": nested "${sectionConfigScopes}" is not supported.`
 			);
-			continue;
+		} else {
+			validScopes.push([ selector, scopeConfig ]);
 		}
-		validScopes.push([ selector, scopeConfig ]);
 	}
 	const nonFileScope = isNonFileEditor ?
 		validScopes.find(([ selector ]) => selector === scopeSelectorNonFileEditors)?.[1] :
@@ -440,7 +444,12 @@ function getConfigWorkspaceFolderUri (uri, workspaceFolderUri) {
 }
 
 // Returns rule configuration from user/workspace configuration
-async function getConfig (fs, configuration, uri, workspaceFolderUri, logWarning) {
+async function getConfig (fs, configuration, options = {}) {
+	const {
+		uri,
+		workspaceFolderUri,
+		logWarning
+	} = options;
 	let userWorkspaceConfig = configuration.get(sectionConfig);
 	if (!isConfigObject(userWorkspaceConfig)) {
 		userWorkspaceConfig = {};
@@ -553,7 +562,10 @@ async function markdownlintWrapper (document) {
 	const configuration = vscode.workspace.getConfiguration(extensionDisplayName, document.uri);
 	const errorSeverity = getDiagnosticSeverity(configuration, sectionSeverityForError, diagnosticSeverityWarning);
 	const warningSeverity = getDiagnosticSeverity(configuration, sectionSeverityForWarning, diagnosticSeverityInformation);
-	const config = await getConfig(fs, configuration, document.uri, workspaceFolderUri);
+	const config = await getConfig(fs, configuration, {
+		"uri": document.uri,
+		workspaceFolderUri
+	});
 	const directory = independentDocument ?
 		null :
 		posixPath(workspaceFolderUri.fsPath);
@@ -625,7 +637,10 @@ function lintWorkspace (logString) {
 			logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
 			const fs = new FsWrapper(workspaceFolderUri);
 			const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
-			return getConfig(fs, configuration, undefined, workspaceFolderUri, logString)
+			return getConfig(fs, configuration, {
+				workspaceFolderUri,
+				"logWarning": logString
+			})
 				.then((config) => getOptionsDefault(fs, configuration, config))
 				.then((optionsDefault) => {
 					const parameters = {
