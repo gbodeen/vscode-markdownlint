@@ -22,6 +22,7 @@ key-files:
 key-decisions:
   - "Keep scoped docs compatibility-first: global behavior unchanged, <non-file-editors> explicitly documented, and broader selector precedence deferred to Phase 2."
   - "Treat lint-rule compatibility fixes in extension.mjs as an auto-fixed execution deviation to keep repository gates green."
+  - "Capture post-verification harness regressions as plan deviations so requirement-tagged test suites stay authoritative."
 patterns-established:
   - "Unit tests assert scoped normalization semantics directly from extension helpers."
   - "Integration tests validate non-fatal malformed scope handling in workspace diagnostics."
@@ -56,6 +57,7 @@ Each task was committed atomically:
 3. **Task 3: Finalize validation map for execute-phase feedback loops** - `523df60` (docs)
 
 **Plan metadata:** pending
+**Post-verification fix:** `622d25a` (fix) — include `hasOwn` helper extraction in scoped unit-test harness
 
 ## Files Created/Modified
 - `test/scoped-config-test.mjs` - Unit tests for CONF-01/02/03/04 scoped normalization and malformed entry behavior.
@@ -81,9 +83,17 @@ Each task was committed atomically:
 - **Verification:** `npm run lint` passes after fix
 - **Committed in:** `ce5137c`
 
+**2. [Rule 1 - Bug] Scoped test harness missing helper dependency**
+- **Found during:** Phase verification rerun (`node --test test/*.mjs`)
+- **Issue:** `test/scoped-config-test.mjs` extracted `normalizeScopedConfig` without extracting `hasOwn`, causing `ReferenceError` in requirement-tagged tests.
+- **Fix:** Added `hasOwn` extraction to `loadScopedConfigHelpers`.
+- **Files modified:** `test/scoped-config-test.mjs`
+- **Verification:** `node --test test/*.mjs` passes with all scoped tests green
+- **Committed in:** `622d25a`
+
 ---
 
-**Total deviations:** 1 auto-fixed (1 bug)
+**Total deviations:** 2 auto-fixed (2 bugs)
 **Impact on plan:** Required to satisfy repository quality gates; no scope expansion beyond phase requirements.
 
 ## Issues Encountered
