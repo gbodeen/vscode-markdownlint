@@ -6,6 +6,7 @@ import vscode from "vscode";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import micromatch from "micromatch";
 import { "main" as markdownlintCli2 } from "markdownlint-cli2";
 import { applyFix, applyFixes } from "markdownlint-cli2/markdownlint";
 import { readConfig } from "markdownlint-cli2/markdownlint/promise";
@@ -361,66 +362,144 @@ function hasOwn (object, propertyName) {
 	return Object.prototype.hasOwnProperty.call(object, propertyName);
 }
 
-function normalizeScopedConfig (config, isNonFileEditor) {
-	if (!hasOwn(config, sectionConfigScopes)) {
-		const originalConfig = config;
-		return {
-			"config": originalConfig,
-			"warnings": []
-		};
-	}
-	const {
-		[sectionConfigScopes]: scopes,
-		...globalConfig
-	} = config;
-	const warnings = [];
-	if ((scopes === undefined) || (scopes === null)) {
-		return {
-			"config": globalConfig,
-			warnings
-		};
-	}
-	if (!isConfigObject(scopes)) {
-		warnings.push(
-			`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}": value must be an object.`
-		);
-		return {
-			"config": globalConfig,
-			warnings
-		};
-	}
-	/** @type {Array<[string, Object.<string, any>]>} */
-	const validScopes = [];
-	for (const [
-		selector,
-		scopeConfig
-	] of Object.entries(scopes)) {
-		if (!isConfigObject(scopeConfig)) {
-			warnings.push(
-				// eslint-disable-next-line max-len
-				`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": value must be an object containing only markdownlint rule settings.`
-			);
-		} else if (hasOwn(scopeConfig, sectionConfigScopes)) {
-			warnings.push(
-				// eslint-disable-next-line max-len
-				`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": nested "${sectionConfigScopes}" is not supported.`
-			);
-		} else {
-			validScopes.push([ selector, scopeConfig ]);
-		}
-	}
-	const nonFileScope = isNonFileEditor ?
-		validScopes.find(([ selector ]) => selector === scopeSelectorNonFileEditors)?.[1] :
+function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
+	const context = (typeof contextOrIsNonFileEditor === "boolean") ?
+		{
+			"isNonFileEditor": contextOrIsNonFileEditor,
+			"relativePath": null
+		} :
+		contextOrIsNonFileEditor;
+	const isNonFileEditor = Boolean(context?.isNonFileEditor);
+	const relativePath = (typeof context?.relativePath === "string") ?
+		context.relativePath :
 		null;
-	return {
-		"config": nonFileScope ?
-			{
-				...globalConfig,
-				...nonFileScope
-			} :
+	/**
+	 * Parses and validates scoped entries while preserving declaration order.
+	 *
+	 * @returns {{globalConfig: Object.<string, any>, validScopes: Array<[string, Object.<string, any>]>, warnings: string[]}}
+	 */
+	function parseScopedConfig () {
+		if (!hasOwn(config, sectionConfigScopes)) {
+			return {
+				"globalConfig": config,
+				"validScopes": [],
+				"warnings": []
+			};
+		}
+		const {
+			[sectionConfigScopes]: scopes,
+			...globalConfig
+		} = config;
+		/** @type {string[]} */
+		const warnings = [];
+		if ((scopes === undefined) || (scopes === null)) {
+			return {
+				globalConfig,
+				"validScopes": [],
+				warnings
+			};
+		}
+		if (!isConfigObject(scopes)) {
+			warnings.push(
+				`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}": value must be an object.`
+			);
+			return {
+				globalConfig,
+				"validScopes": [],
+				warnings
+			};
+		}
+		/** @type {Array<[string, Object.<string, any>]>} */
+		const validScopes = [];
+		for (const [
+			selector,
+			scopeConfig
+		] of Object.entries(scopes)) {
+			if (!isConfigObject(scopeConfig)) {
+				warnings.push(
+					// eslint-disable-next-line max-len
+					`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": value must be an object containing only markdownlint rule settings.`
+				);
+			} else if (hasOwn(scopeConfig, sectionConfigScopes)) {
+				warnings.push(
+					// eslint-disable-next-line max-len
+					`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": nested "${sectionConfigScopes}" is not supported.`
+				);
+			} else {
+				validScopes.push([ selector, scopeConfig ]);
+			}
+		}
+		return {
 			globalConfig,
-		warnings
-	};
+			validScopes,
+			warnings
+		};
+	}
+
+	/**
+	 * Resolves parsed scoped entries for editor context.
+	 *
+	 * @param {{globalConfig: Object.<string, any>, validScopes: Array<[string, Object.<string, any>]>, warnings: string[]}} parsed
+	 */
+	function resolveScopedConfig (parsed) {
+		const {
+			globalConfig,
+			validScopes,
+			warnings
+		} = parsed;
+		if (isNonFileEditor) {
+			const nonFileScope = validScopes.find(
+				([ selector ]) => selector === scopeSelectorNonFileEditors
+			)?.[1];
+			return {
+				"config": nonFileScope ?
+					{
+						...globalConfig,
+						...nonFileScope
+					} :
+					globalConfig,
+				warnings
+			};
+		}
+		if (!relativePath) {
+			return {
+				"config": globalConfig,
+				warnings
+			};
+		}
+		let resolvedConfig = {
+			...globalConfig
+		};
+		for (const [
+			selector,
+			scopeConfig
+		] of validScopes) {
+			if (selector === scopeSelectorNonFileEditors) {
+				continue;
+			}
+			let selectorMatches = false;
+			try {
+				selectorMatches = micromatch.isMatch(relativePath, selector);
+			} catch {
+				warnings.push(
+					// eslint-disable-next-line max-len
+					`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": selector is not a valid glob expression.`
+				);
+			}
+			if (selectorMatches) {
+				resolvedConfig = {
+					...resolvedConfig,
+					...scopeConfig
+				};
+			}
+		}
+		return {
+			"config": resolvedConfig,
+			warnings
+		};
+	}
+
+	return resolveScopedConfig(parseScopedConfig());
 }
 
 function outputWarning (warning, logWarning) {
