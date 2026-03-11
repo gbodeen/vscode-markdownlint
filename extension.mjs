@@ -447,16 +447,36 @@ function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 			validScopes,
 			warnings
 		} = parsed;
+		/**
+		 * Applies scope keys with deterministic replacement semantics.
+		 *
+		 * @param {Object.<string, any>} target
+		 * @param {Object.<string, any>} scopeConfig
+		 */
+		function applyScopedRuleOverrides (target, scopeConfig) {
+			for (const [
+				ruleName,
+				ruleValue
+			] of Object.entries(scopeConfig)) {
+				if (hasOwn(target, ruleName)) {
+					delete target[ruleName];
+				}
+				target[ruleName] = ruleValue;
+			}
+		}
 		if (isNonFileEditor) {
 			const nonFileScope = validScopes.find(
 				([ selector ]) => selector === scopeSelectorNonFileEditors
 			)?.[1];
+			const resolvedConfig = {
+				...globalConfig
+			};
+			if (nonFileScope) {
+				applyScopedRuleOverrides(resolvedConfig, nonFileScope);
+			}
 			return {
 				"config": nonFileScope ?
-					{
-						...globalConfig,
-						...nonFileScope
-					} :
+					resolvedConfig :
 					globalConfig,
 				warnings
 			};
@@ -487,10 +507,7 @@ function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 				);
 			}
 			if (selectorMatches) {
-				resolvedConfig = {
-					...resolvedConfig,
-					...scopeConfig
-				};
+				applyScopedRuleOverrides(resolvedConfig, scopeConfig);
 			}
 		}
 		return {
