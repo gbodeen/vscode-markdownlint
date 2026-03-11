@@ -311,4 +311,69 @@ describe("scoped-config", () => {
 		});
 	});
 
+	test("[RESO-04] preserves global rules not redefined by matching scopes", (t) => {
+		t.plan(4);
+		const config = {
+			"MD013": false,
+			"MD041": true,
+			"MD029": {
+				"style": "ordered"
+			},
+			[sectionConfigScopes]: {
+				"docs/**/*.md": {
+					"MD041": false
+				}
+			}
+		};
+		const result = resolveForFilePath(config, "docs/style-guide.md");
+		t.assert.deepEqual(result.warnings, []);
+		t.assert.equal(result.config.MD041, false);
+		t.assert.equal(result.config.MD013, false);
+		t.assert.deepEqual(result.config.MD029, {
+			"style": "ordered"
+		});
+	});
+
+	test("[RESO-04][no-match] keeps global rules when no file selectors match", (t) => {
+		t.plan(2);
+		const config = {
+			"MD013": false,
+			"MD024": false,
+			[sectionConfigScopes]: {
+				"docs/**/*.md": {
+					"MD024": {
+						"siblings_only": true
+					}
+				}
+			}
+		};
+		const result = resolveForFilePath(config, "blog/updates.md");
+		t.assert.deepEqual(result.warnings, []);
+		t.assert.deepEqual(result.config, {
+			"MD013": false,
+			"MD024": false
+		});
+	});
+
+	test("[RESO-04][non-file] ignores file selectors and applies non-file selector only", (t) => {
+		t.plan(4);
+		const config = {
+			"MD013": false,
+			"MD041": true,
+			[sectionConfigScopes]: {
+				"docs/**/*.md": {
+					"MD041": false
+				},
+				[scopeSelectorNonFileEditors]: {
+					"MD047": false
+				}
+			}
+		};
+		const result = resolveForNonFileEditor(config);
+		t.assert.deepEqual(result.warnings, []);
+		t.assert.equal(result.config.MD013, false);
+		t.assert.equal(result.config.MD041, true);
+		t.assert.equal(result.config.MD047, false);
+	});
+
 });
