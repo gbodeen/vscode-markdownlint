@@ -215,4 +215,100 @@ describe("scoped-config", () => {
 		]);
 	});
 
+	test("[RESO-01] applies all matching file scopes in declaration order", (t) => {
+		t.plan(4);
+		const config = {
+			"MD013": false,
+			"MD024": false,
+			"MD033": true,
+			[sectionConfigScopes]: {
+				"**/*.md": {
+					"MD013": {
+						"line_length": 120
+					}
+				},
+				"docs/**/*.md": {
+					"MD024": {
+						"siblings_only": true
+					}
+				},
+				"docs/reference/*.md": {
+					"MD033": false
+				}
+			}
+		};
+		const result = resolveForFilePath(config, "docs/reference/guide.md");
+		t.assert.deepEqual(result.warnings, []);
+		t.assert.deepEqual(result.config.MD013, {
+			"line_length": 120
+		});
+		t.assert.deepEqual(result.config.MD024, {
+			"siblings_only": true
+		});
+		t.assert.equal(result.config.MD033, false);
+	});
+
+	test("[RESO-02] scoped matches override global keys for file paths", (t) => {
+		t.plan(3);
+		const config = {
+			"MD013": false,
+			"MD041": true,
+			[sectionConfigScopes]: {
+				"docs/**/*.md": {
+					"MD041": false
+				},
+				"blog/**/*.md": {
+					"MD013": true
+				}
+			}
+		};
+		const result = resolveForFilePath(config, "docs/guide.md");
+		t.assert.deepEqual(result.warnings, []);
+		t.assert.equal(result.config.MD041, false);
+		t.assert.equal(result.config.MD013, false);
+	});
+
+	test("[RESO-03] last matching scoped key wins across overlapping selectors", (t) => {
+		t.plan(3);
+		const config = {
+			"MD007": {
+				"indent": 2
+			},
+			"MD029": {
+				"style": "ordered"
+			},
+			[sectionConfigScopes]: {
+				"docs/**/*.md": {
+					"MD007": {
+						"indent": 3
+					},
+					"MD029": {
+						"style": "one"
+					}
+				},
+				"docs/guides/**/*.md": {
+					"MD007": {
+						"indent": 4
+					},
+					"MD029": {
+						"style": "ordered"
+					}
+				},
+				"docs/guides/advanced/*.md": {
+					"MD029": {
+						"style": "zero"
+					}
+				}
+			}
+		};
+		const result = resolveForFilePath(config, "docs/guides/advanced/deep-dive.md");
+		t.assert.deepEqual(result.warnings, []);
+		t.assert.deepEqual(result.config.MD007, {
+			"indent": 4
+		});
+		t.assert.deepEqual(result.config.MD029, {
+			"style": "zero"
+		});
+	});
+
 });
