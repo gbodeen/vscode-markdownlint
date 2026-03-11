@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import micromatch from "micromatch";
 
 const extensionFilePath = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -61,7 +62,9 @@ function loadScopedConfigHelpers (extensionSource) {
 		"\tscopeSelectorNonFileEditors",
 		"};"
 	].join("\n");
-	const context = vm.createContext({});
+	const context = vm.createContext({
+		micromatch
+	});
 	vm.runInContext(snippet, context);
 	// @ts-ignore
 	return context.__scopedConfigHelpers;
@@ -75,6 +78,27 @@ const {
 	scopeSelectorNonFileEditors
 } = loadScopedConfigHelpers(extensionSource);
 
+function resolveForFilePath (config, relativePath) {
+	return normalizeScopedConfig(config, {
+		"isNonFileEditor": false,
+		relativePath
+	});
+}
+
+function resolveForNonFileEditor (config) {
+	return normalizeScopedConfig(config, {
+		"isNonFileEditor": true,
+		"relativePath": null
+	});
+}
+
+function resolveWithoutPathContext (config) {
+	return normalizeScopedConfig(config, {
+		"isNonFileEditor": false,
+		"relativePath": null
+	});
+}
+
 describe("scoped-config", () => {
 
 	test("[CONF-01] preserves global-only configuration unchanged", (t) => {
@@ -85,7 +109,7 @@ describe("scoped-config", () => {
 			},
 			"MD013": false
 		};
-		const normalized = normalizeScopedConfig(globalOnlyConfig, false);
+		const normalized = resolveWithoutPathContext(globalOnlyConfig);
 		t.assert.deepEqual(normalized.config, globalOnlyConfig);
 		t.assert.deepEqual(normalized.warnings, []);
 	});
@@ -104,8 +128,8 @@ describe("scoped-config", () => {
 				}
 			}
 		};
-		const fileEditorResult = normalizeScopedConfig(mixedConfig, false);
-		const nonFileEditorResult = normalizeScopedConfig(mixedConfig, true);
+		const fileEditorResult = resolveWithoutPathContext(mixedConfig);
+		const nonFileEditorResult = resolveForNonFileEditor(mixedConfig);
 		t.assert.deepEqual(fileEditorResult.config, {
 			"MD013": false,
 			"MD019": false
@@ -117,6 +141,25 @@ describe("scoped-config", () => {
 			"MD041": false
 		});
 		t.assert.deepEqual(nonFileEditorResult.warnings, []);
+	});
+
+	test("[CONF-05] applies file-scoped overrides when relativePath is provided", (t) => {
+		t.plan(2);
+		const configWithFileScope = {
+			"MD013": false,
+			"MD019": false,
+			[sectionConfigScopes]: {
+				"docs/**/*.md": {
+					"MD019": true
+				}
+			}
+		};
+		const fileEditorResult = resolveForFilePath(configWithFileScope, "docs/readme.md");
+		t.assert.deepEqual(fileEditorResult.config, {
+			"MD013": false,
+			"MD019": true
+		});
+		t.assert.deepEqual(fileEditorResult.warnings, []);
 	});
 
 	test("[CONF-03] keeps scope selector interpretation literal", (t) => {
@@ -135,7 +178,7 @@ describe("scoped-config", () => {
 				}
 			}
 		};
-		const nonFileEditorResult = normalizeScopedConfig(selectorEdgeCaseConfig, true);
+		const nonFileEditorResult = resolveForNonFileEditor(selectorEdgeCaseConfig);
 		t.assert.deepEqual(nonFileEditorResult.warnings, []);
 		t.assert.equal(nonFileEditorResult.config["MD047"], false);
 		t.assert.equal(nonFileEditorResult.config["MD019"], undefined);
@@ -159,7 +202,7 @@ describe("scoped-config", () => {
 				}
 			}
 		};
-		const nonFileEditorResult = normalizeScopedConfig(malformedScopedConfig, true);
+		const nonFileEditorResult = resolveForNonFileEditor(malformedScopedConfig);
 		t.assert.deepEqual(nonFileEditorResult.config, {
 			"MD013": false,
 			"MD041": false
