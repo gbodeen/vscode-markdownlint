@@ -16,10 +16,10 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Rule Resolution
 
-- [ ] **RESO-01**: For a given Markdown file path, all matching glob-scoped rulesets are applied
-- [ ] **RESO-02**: If a rule exists in global config and matching glob-scoped rulesets, the last-listed matching glob value overrides
-- [ ] **RESO-03**: If multiple matching glob-scoped rulesets define the same rule, the last-listed matching glob value wins
-- [ ] **RESO-04**: Global rules not overridden by matching glob-scoped rulesets remain effective
+- [x] **RESO-01**: For a given Markdown file path, all matching glob-scoped rulesets are applied
+- [x] **RESO-02**: If a rule exists in global config and matching glob-scoped rulesets, the last-listed matching glob value overrides
+- [x] **RESO-03**: If multiple matching glob-scoped rulesets define the same rule, the last-listed matching glob value wins
+- [x] **RESO-04**: Global rules not overridden by matching glob-scoped rulesets remain effective
 
 ### Linting Parity
 
@@ -67,10 +67,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CONF-02 | Phase 1 | Complete |
 | CONF-03 | Phase 1 | Complete |
 | CONF-04 | Phase 1 | Complete |
-| RESO-01 | Phase 2 | Pending |
-| RESO-02 | Phase 2 | Pending |
-| RESO-03 | Phase 2 | Pending |
-| RESO-04 | Phase 2 | Pending |
+| RESO-01 | Phase 2 | Complete |
+| RESO-02 | Phase 2 | Complete |
+| RESO-03 | Phase 2 | Complete |
+| RESO-04 | Phase 2 | Complete |
 | PARI-01 | Phase 3 | Pending |
 | PARI-02 | Phase 3 | Pending |
 | PERF-01 | Phase 3 | Pending |
