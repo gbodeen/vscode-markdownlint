@@ -348,6 +348,72 @@ function scopedConfigCompatibility () {
 	});
 }
 
+// Open README.md, verify overlapping scopes use last-match while global rules remain active
+function scopedConfigPathPrecedence () {
+	return testWrapper((resolve, reject, disposables) => {
+		const configuration = vscode.workspace.getConfiguration("markdownlint");
+		const scopedPrecedenceConfig = {
+			"MD019": false,
+			"scopes": {
+				"**/*": {
+					"MD019": true
+				},
+				"**": {
+					"MD019": false
+				}
+			}
+		};
+		let editedDocument = false;
+		let validated = false;
+		disposables.push(
+			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
+				callbackWrapper(reject, () => {
+					if (!editedDocument || validated) {
+						return;
+					}
+					const diagnostics = getDiagnostics(diagnosticChangeEvent, "/README.md");
+					if (diagnostics.length === 0) {
+						return;
+					}
+					const diagnosticCodes = diagnostics.map(getDiagnosticCodeValue);
+					const hasMd019 = diagnosticCodes.includes("MD019");
+					const hasFirstLine = diagnosticCodes.includes("first-line");
+					if (hasFirstLine && hasMd019) {
+						validated = true;
+						Promise.all([
+							configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
+							configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace)
+						]).then(
+							() => resolve(),
+							reject
+						);
+					}
+				});
+			})
+		);
+		configuration.update("config", scopedPrecedenceConfig, vscode.ConfigurationTarget.Workspace).then(
+			() => vscode.window.showTextDocument(vscode.Uri.file(path.join(__dirname, "..", "README.md"))),
+			reject
+		).then(
+			(textEditor) => textEditor.edit((editBuilder) => {
+				// MD019 (should remain enabled by the last matching scope)
+				editBuilder.insert(new vscode.Position(0, 1), " ");
+			}),
+			reject
+		).then(
+			() => {
+				editedDocument = true;
+				return configuration.update(
+					"customRules",
+					[ "./test-ui/first-line.cjs" ],
+					vscode.ConfigurationTarget.Workspace
+				);
+			},
+			reject
+		).then(noop, reject);
+	});
+}
+
 // Run lintWorkspace command
 function lintWorkspace () {
 	return testWrapper((resolve, reject, disposables) => {
@@ -375,6 +441,7 @@ if (vscode.workspace.workspaceFolders) {
 		openEditDiffRevert,
 		dynamicWorkspaceSettingsChange,
 		scopedConfigCompatibility,
+		scopedConfigPathPrecedence,
 		// Run this last because its diagnostics persist after test completion
 		lintWorkspace
 	);
