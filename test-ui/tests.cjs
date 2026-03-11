@@ -363,7 +363,20 @@ function scopedConfigPathPrecedence () {
 				}
 			}
 		};
+		const runtimeUpdatedScopedPrecedenceConfig = {
+			"MD019": false,
+			"scopes": {
+				"**/*": {
+					"MD019": false
+				},
+				"**": {
+					"MD019": false
+				}
+			}
+		};
 		let editedDocument = false;
+		let appliedRuntimeUpdate = false;
+		let runtimeUpdateRequested = false;
 		let validated = false;
 		disposables.push(
 			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
@@ -373,12 +386,36 @@ function scopedConfigPathPrecedence () {
 					}
 					const diagnostics = getDiagnostics(diagnosticChangeEvent, "/README.md");
 					if (diagnostics.length === 0) {
+						if (appliedRuntimeUpdate) {
+							validated = true;
+							configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace)
+								.then(resolve, reject);
+						}
 						return;
 					}
 					const diagnosticCodes = diagnostics.map(getDiagnosticCodeValue);
 					const hasMd019 = diagnosticCodes.includes("MD019");
 					const hasFirstLine = diagnosticCodes.includes("first-line");
-					if (hasFirstLine && hasMd019) {
+					if (!appliedRuntimeUpdate && hasFirstLine && hasMd019 && !runtimeUpdateRequested) {
+						runtimeUpdateRequested = true;
+						configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace).then(
+							() => {
+								return configuration.update(
+									"config",
+									runtimeUpdatedScopedPrecedenceConfig,
+									vscode.ConfigurationTarget.Workspace
+								);
+							},
+							reject
+						).then(
+							() => {
+								appliedRuntimeUpdate = true;
+							},
+							reject
+						);
+						return;
+					}
+					if (appliedRuntimeUpdate && !hasMd019) {
 						validated = true;
 						Promise.all([
 							configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
