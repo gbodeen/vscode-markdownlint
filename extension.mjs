@@ -539,6 +539,32 @@ function getConfigWorkspaceFolderUri (uri, workspaceFolderUri) {
 	return workspaceFolders[0]?.uri || null;
 }
 
+function getScopedConfigRelativePath (uri, workspaceFolderUri) {
+	if (!uri || !workspaceFolderUri) {
+		return null;
+	}
+	if (
+		!schemeFileSystemLike.has(uri.scheme) ||
+		!schemeFileSystemLike.has(workspaceFolderUri.scheme)
+	) {
+		return null;
+	}
+	const workspaceFolderPath = posixPath(workspaceFolderUri.fsPath);
+	const documentPath = posixPath(uri.fsPath);
+	if (!workspaceFolderPath || !documentPath) {
+		return null;
+	}
+	const relativePath = path.posix.relative(workspaceFolderPath, documentPath);
+	if (
+		!relativePath ||
+		(relativePath === "..") ||
+		relativePath.startsWith(`..${path.posix.sep}`)
+	) {
+		return null;
+	}
+	return relativePath;
+}
+
 // Returns rule configuration from user/workspace configuration
 async function getConfig (fs, configuration, options = {}) {
 	const {
@@ -546,6 +572,7 @@ async function getConfig (fs, configuration, options = {}) {
 		workspaceFolderUri,
 		logWarning
 	} = options;
+	const configWorkspaceFolderUri = getConfigWorkspaceFolderUri(uri, workspaceFolderUri);
 	let userWorkspaceConfig = configuration.get(sectionConfig);
 	if (!isConfigObject(userWorkspaceConfig)) {
 		userWorkspaceConfig = {};
@@ -553,7 +580,6 @@ async function getConfig (fs, configuration, options = {}) {
 	// Bootstrap extend behavior into readConfig
 	if (userWorkspaceConfig && userWorkspaceConfig.extends) {
 		const userWorkspaceConfigMetadata = configuration.inspect(sectionConfig);
-		const configWorkspaceFolderUri = getConfigWorkspaceFolderUri(uri, workspaceFolderUri);
 		const useHomedir =
 			// eslint-disable-next-line max-len
 			(userWorkspaceConfigMetadata.globalValue && (userWorkspaceConfigMetadata.globalValue.extends === userWorkspaceConfig.extends)) ||
@@ -583,7 +609,11 @@ async function getConfig (fs, configuration, options = {}) {
 		...userWorkspaceConfig
 	};
 	const isNonFileEditor = Boolean(uri && !schemeFileSystemLike.has(uri.scheme));
-	const normalizedScopedConfig = normalizeScopedConfig(mergedConfig, isNonFileEditor);
+	const relativePath = getScopedConfigRelativePath(uri, configWorkspaceFolderUri);
+	const normalizedScopedConfig = normalizeScopedConfig(mergedConfig, {
+		isNonFileEditor,
+		relativePath
+	});
 	for (const warning of normalizedScopedConfig.warnings) {
 		outputWarning(warning, logWarning);
 	}
@@ -729,17 +759,18 @@ function isMarkdownDocument (document) {
 function lintWorkspace (logString) {
 	const workspaceFolderUris = (vscode.workspace.workspaceFolders || []).map((folder) => folder.uri);
 	return workspaceFolderUris.reduce(
-		(previousPromise, workspaceFolderUri) => previousPromise.then(() => {
-			logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
-			const fs = new FsWrapper(workspaceFolderUri);
-			const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
-			return getConfig(fs, configuration, {
-				workspaceFolderUri,
-				"logWarning": logString
-			})
-				.then((config) => getOptionsDefault(fs, configuration, config))
-				.then((optionsDefault) => {
-					const parameters = {
+			(previousPromise, workspaceFolderUri) => previousPromise.then(() => {
+				logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
+				const fs = new FsWrapper(workspaceFolderUri);
+				const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
+				return getConfig(fs, configuration, {
+					"uri": workspaceFolderUri,
+					workspaceFolderUri,
+					"logWarning": logString
+				})
+					.then((config) => getOptionsDefault(fs, configuration, config))
+					.then((optionsDefault) => {
+						const parameters = {
 						fs,
 						"argv": configuration.get(sectionLintWorkspaceGlobs),
 						"directory": posixPath(workspaceFolderUri.fsPath),
