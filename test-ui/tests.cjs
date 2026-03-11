@@ -393,19 +393,19 @@ function scopedConfigPathPrecedence () {
 						}
 						return;
 					}
-					const diagnosticCodes = diagnostics.map(getDiagnosticCodeValue);
-					const hasMd019 = diagnosticCodes.includes("MD019");
-					const hasFirstLine = diagnosticCodes.includes("first-line");
+					const diagnosticCodes = new Set(
+						diagnostics.map((diagnostic) => getDiagnosticCodeValue(diagnostic))
+					);
+					const hasMd019 = diagnosticCodes.has("MD019");
+					const hasFirstLine = diagnosticCodes.has("first-line");
 					if (!appliedRuntimeUpdate && hasFirstLine && hasMd019 && !runtimeUpdateRequested) {
 						runtimeUpdateRequested = true;
 						configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace).then(
-							() => {
-								return configuration.update(
-									"config",
-									runtimeUpdatedScopedPrecedenceConfig,
-									vscode.ConfigurationTarget.Workspace
-								);
-							},
+							() => configuration.update(
+								"config",
+								runtimeUpdatedScopedPrecedenceConfig,
+								vscode.ConfigurationTarget.Workspace
+							),
 							reject
 						).then(
 							() => {
