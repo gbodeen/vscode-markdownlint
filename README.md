@@ -237,6 +237,55 @@ The configuration above might look like the following in VS Code's user settings
 }
 ```
 
+Optional scoped compatibility settings can be declared with `scopes` as an object where each key is a selector and each value is a partial rule configuration:
+
+```json
+{
+    "markdownlint.config": {
+        "MD013": false,
+        "scopes": {
+            "**/*.md": {
+                "MD013": true
+            },
+            "<non-file-editors>": {
+                "MD041": false
+            }
+        }
+    }
+}
+```
+
+When using `scopes`:
+
+* Existing global rule keys remain supported and continue to apply as before.
+* Scope selectors are evaluated in declaration order.
+* If multiple selectors match a file, matching scope overrides are applied in order and the last matching scope that sets a rule key takes precedence.
+* The reserved selector `<non-file-editors>` is used for untitled/non-file editors.
+* Other selectors are validated for compatibility and retained for forward compatibility work.
+* Malformed scope entries are skipped individually and reported as non-fatal warnings.
+
+Concrete `MD007` override example:
+
+```json
+{
+    "markdownlint.config": {
+        "MD007": { "indent": 2 },
+        "scopes": {
+            "**/test/*.md": {
+                "MD007": { "indent": 4 }
+            }
+        }
+    }
+}
+```
+
+Expected outcomes:
+
+| File path                     | Matching selectors | Effective `MD007.indent` |
+| ----------------------------- | ------------------ | ------------------------ |
+| `docs/guide.md`               | none               | `2`                      |
+| `packages/lint/test/rules.md` | `**/test/*.md`     | `4`                      |
+
 When using `extends` in this context:
 
 * File paths referenced by `extends` from configuration files within a workspace are resolved relative to that configuration file.

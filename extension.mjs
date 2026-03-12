@@ -6,6 +6,7 @@ import vscode from "vscode";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import micromatch from "micromatch";
 import { "main" as markdownlintCli2 } from "markdownlint-cli2";
 import { applyFix, applyFixes } from "markdownlint-cli2/markdownlint";
 import { readConfig } from "markdownlint-cli2/markdownlint/promise";
@@ -93,18 +94,23 @@ const errorExceptionPrefix = "Exception while linting with markdownlint-cli2:\n"
 const openCommand = "vscode.open";
 const sectionConfig = "config";
 const sectionConfigFile = "configFile";
+const sectionConfigScopes = "scopes";
 const sectionCustomRules = "customRules";
 const sectionFocusMode = "focusMode";
 const sectionLintWorkspaceGlobs = "lintWorkspaceGlobs";
 const sectionRun = "run";
 const sectionSeverityForError = "severityForError";
 const sectionSeverityForWarning = "severityForWarning";
+const scopeSelectorNonFileEditors = "<non-file-editors>";
 const applicationConfigurationSections = [ sectionFocusMode ];
 const throttleDuration = 500;
+const configRefreshCoalesceDuration = Math.max(50, Math.floor(throttleDuration / 2));
 const customRuleExtensionPrefixRe = /^\{([^}]+)\}\/(.*)$/iu;
 const driveLetterRe = /^[A-Za-z]:[/\\]/;
 const networkShareRe = /^\\\\[^\\]+\\/;
 const firstSegmentRe = /^\/{1,2}[^/]+\//;
+const windowsDrivePrefixRe = /^([A-Za-z]):(?=\/|$)/u;
+const windowsUncPrefixWithRestRe = /^\/\/([^/]+)\/([^/]+)(.*)$/u;
 
 // Variables
 /** @type {Object.<string, any>} */
@@ -121,9 +127,15 @@ let diagnosticGeneration = 0;
 let runMap = {};
 let lintingEnabled = true;
 const throttle = {
-	"document": null,
+	/** @type {Map<string, NodeJS.Timeout>} */
+	"timeouts": new Map()
+};
+const pendingConfigRefresh = {
+	"eventUri": null,
 	"timeout": null
 };
+/** @type {Map<string, number>} */
+const lintTokenByDocument = new Map();
 
 // Converts to a POSIX-style path
 // eslint-disable-next-line id-length
@@ -137,6 +149,11 @@ function getDocumentWorkspaceFolderUri (documentUri) {
 	return workspaceFolder ?
 		workspaceFolder.uri :
 		vscode.Uri.joinPath(documentUri, "..");
+}
+
+function getOwningWorkspaceFolderUri (uri) {
+	const workspaceFolder = uri && vscode.workspace.getWorkspaceFolder(uri);
+	return workspaceFolder?.uri || null;
 }
 
 // A Node-like fs object implemented using vscode.workspace.fs
@@ -350,19 +367,271 @@ function getDiagnosticSeverity (configuration, section, fallback) {
 	return vscode.DiagnosticSeverity[value] ?? null;
 }
 
+function isConfigObject (value) {
+	return Boolean(value) && (typeof value === "object") && !Array.isArray(value);
+}
+
+function hasOwn (object, propertyName) {
+	// eslint-disable-next-line prefer-object-has-own
+	return Object.prototype.hasOwnProperty.call(object, propertyName);
+}
+
+function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
+	const context = (typeof contextOrIsNonFileEditor === "boolean") ?
+		{
+			"isNonFileEditor": contextOrIsNonFileEditor,
+			"relativePath": null
+		} :
+		contextOrIsNonFileEditor;
+	const isNonFileEditor = Boolean(context?.isNonFileEditor);
+	const relativePath = (typeof context?.relativePath === "string") ?
+		context.relativePath :
+		null;
+	const own = hasOwn;
+	const scopeWarningPrefix = `${sectionConfig}.${sectionConfigScopes}`;
+
+	function applyScopedRuleOverrides (target, scopeConfig) {
+		for (const [
+			ruleName,
+			ruleValue
+		] of Object.entries(scopeConfig)) {
+			if (own(target, ruleName)) {
+				delete target[ruleName];
+			}
+			target[ruleName] = ruleValue;
+		}
+	}
+
+	function scopedSelectorMatches (matchPath, selector, warnings) {
+		try {
+			return micromatch.isMatch(matchPath, selector);
+		} catch {
+			warnings.push(
+				`Ignoring malformed "${scopeWarningPrefix}.${selector}": selector is not a valid glob expression.`
+			);
+			return false;
+		}
+	}
+
+	/**
+	 * Parses and validates scoped entries while preserving declaration order.
+	 *
+	 * @returns {{globalConfig: Object.<string, any>, validScopes: Array<[string, Object.<string, any>]>, warnings: string[]}}
+	 */
+	function parseScopedConfig () {
+		if (!own(config, sectionConfigScopes)) {
+			return {
+				"globalConfig": config,
+				"validScopes": [],
+				"warnings": []
+			};
+		}
+		const {
+			[sectionConfigScopes]: scopes,
+			...globalConfig
+		} = config;
+		/** @type {string[]} */
+		const warnings = [];
+		if ((scopes === undefined) || (scopes === null)) {
+			return {
+				globalConfig,
+				"validScopes": [],
+				warnings
+			};
+		}
+		if (!isConfigObject(scopes)) {
+			warnings.push(
+				`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}": value must be an object.`
+			);
+			return {
+				globalConfig,
+				"validScopes": [],
+				warnings
+			};
+		}
+		/** @type {Array<[string, Object.<string, any>]>} */
+		const validScopes = [];
+		for (const [
+			selector,
+			scopeConfig
+		] of Object.entries(scopes)) {
+			if (!isConfigObject(scopeConfig)) {
+				warnings.push(
+					// eslint-disable-next-line max-len
+					`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": value must be an object containing only markdownlint rule settings.`
+				);
+			} else if (own(scopeConfig, sectionConfigScopes)) {
+				warnings.push(
+					// eslint-disable-next-line max-len
+					`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": nested "${sectionConfigScopes}" is not supported.`
+				);
+			} else {
+				validScopes.push([ selector, scopeConfig ]);
+			}
+		}
+		return {
+			globalConfig,
+			validScopes,
+			warnings
+		};
+	}
+
+	/**
+	 * Resolves parsed scoped entries for editor context.
+	 *
+	 * @param {{
+	 *   globalConfig: Object.<string, any>,
+	 *   validScopes: Array<[string, Object.<string, any>]>,
+	 *   warnings: string[]
+	 * }} parsed
+	 */
+	function resolveScopedConfig (parsed) {
+		const {
+			globalConfig,
+			validScopes,
+			warnings
+		} = parsed;
+		if (isNonFileEditor) {
+			const nonFileScope = validScopes.find(
+				([ selector ]) => selector === scopeSelectorNonFileEditors
+			)?.[1];
+			const resolvedConfig = {
+				...globalConfig
+			};
+			if (nonFileScope) {
+				applyScopedRuleOverrides(resolvedConfig, nonFileScope);
+			}
+			return {
+				"config": nonFileScope ?
+					resolvedConfig :
+					globalConfig,
+				warnings
+			};
+		}
+		if (!relativePath) {
+			return {
+				"config": globalConfig,
+				warnings
+			};
+		}
+		const resolvedConfig = {
+			...globalConfig
+		};
+		for (const [
+			selector,
+			scopeConfig
+		] of validScopes) {
+			if (selector !== scopeSelectorNonFileEditors) {
+				const selectorMatches = scopedSelectorMatches(relativePath, selector, warnings);
+				if (selectorMatches) {
+					applyScopedRuleOverrides(resolvedConfig, scopeConfig);
+				}
+			}
+		}
+		return {
+			"config": resolvedConfig,
+			warnings
+		};
+	}
+
+	return resolveScopedConfig(parseScopedConfig());
+}
+
+function outputWarning (warning, logWarning) {
+	const warningMessage = `${extensionDisplayName}: ${warning}`;
+	if (typeof logWarning === "function") {
+		logWarning(warningMessage);
+		return;
+	}
+	outputLine(warningMessage, false);
+}
+
+function getConfigWorkspaceFolderUri (uri, workspaceFolderUri) {
+	if (workspaceFolderUri) {
+		return workspaceFolderUri;
+	}
+	if (uri) {
+		return getOwningWorkspaceFolderUri(uri);
+	}
+	const workspaceFolders = vscode.workspace.workspaceFolders || [];
+	return workspaceFolders[0]?.uri || null;
+}
+
+function getScopedConfigMatchPath (uri) {
+	if (!uri || !schemeFileSystemLike.has(uri.scheme)) {
+		return "";
+	}
+	const uriPath = uri.fsPath;
+	if (!uriPath) {
+		return "";
+	}
+	const posixScopedPath = uriPath.replace(/\\/gu, path.posix.sep);
+	const normalizedDrivePath = posixScopedPath.replace(
+		windowsDrivePrefixRe,
+		(match, driveLetter) => `${driveLetter.toLowerCase()}${match.slice(1)}`
+	);
+	return normalizedDrivePath.replace(
+		windowsUncPrefixWithRestRe,
+		(...replaceArguments) => {
+			const [
+				,
+				host,
+				share,
+				rest
+			] = replaceArguments;
+			return `//${host.toLowerCase()}/${share.toLowerCase()}${rest}`;
+		}
+	);
+}
+
+function getScopedConfigRelativePath (uri, workspaceFolderUri) {
+	if (!uri || !workspaceFolderUri) {
+		return null;
+	}
+	if (
+		!schemeFileSystemLike.has(uri.scheme) ||
+		!schemeFileSystemLike.has(workspaceFolderUri.scheme)
+	) {
+		return null;
+	}
+	const workspaceFolderPath = getScopedConfigMatchPath(workspaceFolderUri);
+	const documentPath = getScopedConfigMatchPath(uri);
+	if (!workspaceFolderPath || !documentPath) {
+		return null;
+	}
+	const relativePath = path.posix.relative(workspaceFolderPath, documentPath);
+	if (
+		!relativePath ||
+		(relativePath === "..") ||
+		relativePath.startsWith(`..${path.posix.sep}`)
+	) {
+		return null;
+	}
+	return relativePath;
+}
+
 // Returns rule configuration from user/workspace configuration
-async function getConfig (fs, configuration, uri) {
+async function getConfig (fs, configuration, options = {}) {
+	const {
+		uri,
+		workspaceFolderUri,
+		logWarning
+	} = options;
+	const configWorkspaceFolderUri = getConfigWorkspaceFolderUri(uri, workspaceFolderUri);
 	let userWorkspaceConfig = configuration.get(sectionConfig);
+	if (!isConfigObject(userWorkspaceConfig)) {
+		userWorkspaceConfig = {};
+	}
 	// Bootstrap extend behavior into readConfig
 	if (userWorkspaceConfig && userWorkspaceConfig.extends) {
 		const userWorkspaceConfigMetadata = configuration.inspect(sectionConfig);
-		const workspaceFolderUri = getDocumentWorkspaceFolderUri(uri);
 		const useHomedir =
 			// eslint-disable-next-line max-len
 			(userWorkspaceConfigMetadata.globalValue && (userWorkspaceConfigMetadata.globalValue.extends === userWorkspaceConfig.extends)) ||
-			(workspaceFolderUri.scheme !== schemeFile);
+			!configWorkspaceFolderUri ||
+			(configWorkspaceFolderUri.scheme !== schemeFile);
 		const homedir = os && os.homedir && os.homedir();
-		const workspaceFolderFsPath = posixPath(workspaceFolderUri.fsPath);
+		const workspaceFolderFsPath = configWorkspaceFolderUri ? posixPath(configWorkspaceFolderUri.fsPath) : "";
 		const extendBase = ((useHomedir && homedir) ? homedir : workspaceFolderFsPath) || "";
 		let expanded = expandTildePath(userWorkspaceConfig.extends, os);
 		if (homedir) {
@@ -380,10 +649,33 @@ async function getConfig (fs, configuration, uri) {
 			// Ignore error
 		}
 	}
-	return {
+	const mergedConfig = {
 		...defaultConfig,
 		...userWorkspaceConfig
 	};
+	const isNonFileEditor = Boolean(uri && !schemeFileSystemLike.has(uri.scheme));
+	const relativePath = getScopedConfigRelativePath(uri, configWorkspaceFolderUri);
+	const normalizedScopedConfig = normalizeScopedConfig(mergedConfig, {
+		isNonFileEditor,
+		relativePath
+	});
+	for (const warning of normalizedScopedConfig.warnings) {
+		outputWarning(warning, logWarning);
+	}
+	return normalizedScopedConfig.config;
+}
+
+function getEffectiveConfigForLintTarget (fs, configuration, options = {}) {
+	const {
+		targetUri,
+		workspaceFolderUri,
+		logWarning
+	} = options;
+	return getConfig(fs, configuration, {
+		"uri": targetUri,
+		workspaceFolderUri,
+		logWarning
+	});
 }
 
 // Returns an array of args entries for the config path for the user/workspace
@@ -392,6 +684,73 @@ function getConfigFileArguments (configuration) {
 	/** @type {string[]} */
 	const configFileArguments = (configFile?.length > 0) ? [ "--config", expandTildePath(configFile, os) ] : [];
 	return configFileArguments;
+}
+
+function getLintWorkspaceGlobs (configuration) {
+	const lintWorkspaceGlobs = configuration.get(sectionLintWorkspaceGlobs);
+	return Array.isArray(lintWorkspaceGlobs) ?
+		lintWorkspaceGlobs.filter((glob) => typeof glob === "string") :
+		[];
+}
+
+function splitLintWorkspaceGlobs (lintWorkspaceGlobs) {
+	/** @type {string[]} */
+	const includeGlobs = [];
+	/** @type {string[]} */
+	const excludeGlobs = [];
+	for (const lintWorkspaceGlob of lintWorkspaceGlobs) {
+		const trimmedGlob = lintWorkspaceGlob.trim();
+		if (trimmedGlob) {
+			if (trimmedGlob.startsWith("!") || trimmedGlob.startsWith("#")) {
+				excludeGlobs.push(trimmedGlob.slice(1));
+			} else {
+				includeGlobs.push(trimmedGlob);
+			}
+		}
+	}
+	return {
+		includeGlobs,
+		excludeGlobs
+	};
+}
+
+function shouldExcludeWorkspaceLintUri (fileUri, workspaceFolderUri, excludeGlobs) {
+	if (excludeGlobs.length === 0) {
+		return false;
+	}
+	const relativePath = getScopedConfigRelativePath(fileUri, workspaceFolderUri);
+	if (!relativePath) {
+		return true;
+	}
+	return excludeGlobs.some((excludeGlob) => {
+		try {
+			return micromatch.isMatch(relativePath, excludeGlob);
+		} catch {
+			return false;
+		}
+	});
+}
+
+async function getLintWorkspaceTargetUris (configuration, workspaceFolderUri) {
+	const lintWorkspaceGlobs = getLintWorkspaceGlobs(configuration);
+	const {
+		includeGlobs,
+		excludeGlobs
+	} = splitLintWorkspaceGlobs(lintWorkspaceGlobs);
+	/** @type {Map<string, vscode.Uri>} */
+	const uriByString = new Map();
+	const fileUriGroups = await Promise.all(includeGlobs.map((includeGlob) => {
+		const pattern = new vscode.RelativePattern(workspaceFolderUri, includeGlob);
+		return vscode.workspace.findFiles(pattern).catch(() => []);
+	}));
+	for (const fileUris of fileUriGroups) {
+		for (const fileUri of fileUris) {
+			uriByString.set(fileUri.toString(), fileUri);
+		}
+	}
+	return [ ...uriByString.values() ]
+		.filter((fileUri) => !shouldExcludeWorkspaceLintUri(fileUri, workspaceFolderUri, excludeGlobs))
+		.toSorted((uriA, uriB) => uriA.toString().localeCompare(uriB.toString()));
 }
 
 // Returns custom rule configuration for user/workspace
@@ -448,13 +807,17 @@ async function markdownlintWrapper (document) {
 	const independentDocument = !schemeFileSystemLike.has(scheme);
 	const name = posixPath(document.uri.fsPath);
 	const workspaceFolderUri = getDocumentWorkspaceFolderUri(document.uri);
+	const configWorkspaceFolderUri = getOwningWorkspaceFolderUri(document.uri);
 	const fs = independentDocument ?
 		new FsNull() :
 		new FsWrapper(workspaceFolderUri);
 	const configuration = vscode.workspace.getConfiguration(extensionDisplayName, document.uri);
 	const errorSeverity = getDiagnosticSeverity(configuration, sectionSeverityForError, diagnosticSeverityWarning);
 	const warningSeverity = getDiagnosticSeverity(configuration, sectionSeverityForWarning, diagnosticSeverityInformation);
-	const config = await getConfig(fs, configuration, document.uri);
+	const config = await getEffectiveConfigForLintTarget(fs, configuration, {
+		"targetUri": document.uri,
+		"workspaceFolderUri": configWorkspaceFolderUri
+	});
 	const directory = independentDocument ?
 		null :
 		posixPath(workspaceFolderUri.fsPath);
@@ -526,24 +889,38 @@ function lintWorkspace (logString) {
 			logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
 			const fs = new FsWrapper(workspaceFolderUri);
 			const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
-			return getOptionsDefault(fs, configuration)
-				.then((optionsDefault) => {
-					const parameters = {
-						fs,
-						"argv": configuration.get(sectionLintWorkspaceGlobs),
-						"directory": posixPath(workspaceFolderUri.fsPath),
-						"logMessage": logString,
-						"logError": logString,
-						"noImport": getNoImport(workspaceFolderUri.scheme),
-						optionsDefault,
-						"optionsOverride": getOptionsOverride()
-					};
-					return markdownlintCli2(parameters)
-						.catch((error) => import("./stringify-error.mjs").then(
-							(stringifyError) => logString(errorExceptionPrefix + stringifyError.default(error))
-						))
-						.then(() => logString(""));
-				});
+			return getLintWorkspaceTargetUris(configuration, workspaceFolderUri)
+				.then((targetUris) => targetUris.reduce(
+					(targetPromise, targetUri) => targetPromise
+						.then(() => getEffectiveConfigForLintTarget(fs, configuration, {
+							targetUri,
+							workspaceFolderUri,
+							"logWarning": logString
+						}))
+						.then((config) => getOptionsDefault(fs, configuration, config))
+						.then((optionsDefault) => {
+							const parameters = {
+								fs,
+								"argv": [
+									`:${posixPath(targetUri.fsPath)}`,
+									...getConfigFileArguments(configuration)
+								],
+								"directory": posixPath(workspaceFolderUri.fsPath),
+								"logMessage": logString,
+								"logError": logString,
+								"noGlobs": true,
+								"noImport": getNoImport(workspaceFolderUri.scheme),
+								optionsDefault,
+								"optionsOverride": getOptionsOverride()
+							};
+							return markdownlintCli2(parameters)
+								.catch((error) => import("./stringify-error.mjs").then(
+									(stringifyError) => logString(errorExceptionPrefix + stringifyError.default(error))
+								));
+						}),
+					Promise.resolve()
+				))
+				.then(() => logString(""));
 		}),
 		Promise.resolve()
 	);
@@ -566,6 +943,9 @@ function lint (document) {
 		return;
 	}
 	const diagnostics = [];
+	const documentUriString = document.uri.toString();
+	const targetLintToken = (lintTokenByDocument.get(documentUriString) || 0) + 1;
+	lintTokenByDocument.set(documentUriString, targetLintToken);
 	const targetGeneration = diagnosticGeneration;
 	// Lint
 	markdownlintWrapper(document)
@@ -617,9 +997,12 @@ function lint (document) {
 				}
 			}
 		})
-		// Publish
+	// Publish
 		.then(() => {
-			if (targetGeneration === diagnosticGeneration) {
+			if (
+				(targetGeneration === diagnosticGeneration) &&
+				(targetLintToken === lintTokenByDocument.get(documentUriString))
+			) {
 				diagnosticCollection.set(document.uri, diagnostics);
 			}
 		});
@@ -852,6 +1235,28 @@ function clearDiagnosticsAndLintVisibleFiles (eventUri) {
 	lintVisibleFiles();
 }
 
+function cancelPendingConfigRefresh () {
+	if (!pendingConfigRefresh.timeout) {
+		return;
+	}
+	clearTimeout(pendingConfigRefresh.timeout);
+	pendingConfigRefresh.timeout = null;
+	pendingConfigRefresh.eventUri = null;
+}
+
+function scheduleConfigRefresh (eventUri) {
+	pendingConfigRefresh.eventUri = eventUri || null;
+	if (pendingConfigRefresh.timeout) {
+		clearTimeout(pendingConfigRefresh.timeout);
+	}
+	pendingConfigRefresh.timeout = setTimeout(() => {
+		const { "eventUri": pendingEventUri } = pendingConfigRefresh;
+		pendingConfigRefresh.timeout = null;
+		pendingConfigRefresh.eventUri = null;
+		clearDiagnosticsAndLintVisibleFiles(pendingEventUri);
+	}, configRefreshCoalesceDuration);
+}
+
 // Lints all visible files
 function lintVisibleFiles () {
 	didChangeVisibleTextEditors(vscode.window.visibleTextEditors);
@@ -876,24 +1281,44 @@ function clearRunMap () {
 	runMap = {};
 }
 
+function getDocumentUriString (document) {
+	return document?.uri?.toString() || "";
+}
+
 // Suppresses a pending lint for the specified document
 function suppressLint (document) {
-	if (throttle.timeout && (document === throttle.document)) {
-		clearTimeout(throttle.timeout);
-		throttle.document = null;
-		throttle.timeout = null;
+	const documentUriString = getDocumentUriString(document);
+	if (!documentUriString) {
+		return;
 	}
+	const pendingTimeout = throttle.timeouts.get(documentUriString);
+	if (pendingTimeout) {
+		clearTimeout(pendingTimeout);
+		throttle.timeouts.delete(documentUriString);
+	}
+}
+
+function suppressAllLintRequests () {
+	for (const pendingTimeout of throttle.timeouts.values()) {
+		clearTimeout(pendingTimeout);
+	}
+	throttle.timeouts.clear();
 }
 
 // Requests a lint of the specified document
 function requestLint (document) {
 	suppressLint(document);
-	throttle.document = document;
-	throttle.timeout = setTimeout(() => {
-		// Do not use throttle.document in this function; it may have changed
+	const documentUriString = getDocumentUriString(document);
+	if (!documentUriString) {
+		return;
+	}
+	const pendingTimeout = setTimeout(() => {
 		lint(document);
-		suppressLint(document);
+		if (throttle.timeouts.get(documentUriString) === pendingTimeout) {
+			throttle.timeouts.delete(documentUriString);
+		}
 	}, throttleDuration);
+	throttle.timeouts.set(documentUriString, pendingTimeout);
 }
 
 // Reads all application-scoped configuration settings
@@ -956,6 +1381,7 @@ function didSaveTextDocument (document) {
 // Handles the onDidCloseTextDocument event
 function didCloseTextDocument (document) {
 	suppressLint(document);
+	lintTokenByDocument.delete(document.uri.toString());
 	diagnosticCollection.delete(document.uri);
 }
 
@@ -965,7 +1391,7 @@ function didChangeConfiguration (change) {
 		outputLine("Resetting configuration cache due to setting change.");
 		getApplicationConfiguration();
 		clearRunMap();
-		clearDiagnosticsAndLintVisibleFiles();
+		scheduleConfigRefresh();
 	}
 }
 
@@ -986,13 +1412,13 @@ function createFileSystemWatchers (workspaceFolderUri) {
 		workspaceFolderUriString,
 		[
 			configWatcher,
-			configWatcher.onDidCreate(clearDiagnosticsAndLintVisibleFiles),
-			configWatcher.onDidChange(clearDiagnosticsAndLintVisibleFiles),
-			configWatcher.onDidDelete(clearDiagnosticsAndLintVisibleFiles),
+			configWatcher.onDidCreate(scheduleConfigRefresh),
+			configWatcher.onDidChange(scheduleConfigRefresh),
+			configWatcher.onDidDelete(scheduleConfigRefresh),
 			optionsWatcher,
-			optionsWatcher.onDidCreate(clearDiagnosticsAndLintVisibleFiles),
-			optionsWatcher.onDidChange(clearDiagnosticsAndLintVisibleFiles),
-			optionsWatcher.onDidDelete(clearDiagnosticsAndLintVisibleFiles)
+			optionsWatcher.onDidCreate(scheduleConfigRefresh),
+			optionsWatcher.onDidChange(scheduleConfigRefresh),
+			optionsWatcher.onDidDelete(scheduleConfigRefresh)
 		]
 	);
 }
@@ -1118,7 +1544,8 @@ export function activate (context) {
 	// Cancel any pending operations and dispose of all file system watchers during deactivation
 	context.subscriptions.push({
 		"dispose": () => {
-			suppressLint(throttle.document);
+			cancelPendingConfigRefresh();
+			suppressAllLintRequests();
 			didChangeWorkspaceFolders({
 				"added": [],
 				"removed": vscode.workspace.workspaceFolders || []

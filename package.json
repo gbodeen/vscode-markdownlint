@@ -40,7 +40,8 @@
 	"main": "./bundle.js",
 	"browser": "./bundle.web.js",
 	"dependencies": {
-		"markdownlint-cli2": "0.20.0"
+		"markdownlint-cli2": "0.20.0",
+		"micromatch": "4.0.8"
 	},
 	"devDependencies": {
 		"@eslint/js": "9.39.1",
@@ -173,7 +174,8 @@
 			"type": "object",
 			"properties": {
 				"markdownlint.config": {
-					"description": "markdownlint configuration object",
+					"description": "markdownlint configuration object (global rules plus optional ordered scope overrides; last matching scope wins)",
+					"markdownDescription": "markdownlint configuration object. Existing global rule keys continue to work unchanged. Optional `scopes` entries are evaluated in declaration order; when multiple selectors match, the last matching scope that sets a rule key wins. The reserved selector `<non-file-editors>` applies to untitled/non-file editors. Malformed scope entries are ignored with non-fatal warnings.",
 					"scope": "resource",
 					"type": "object",
 					"$ref": "https://raw.githubusercontent.com/DavidAnson/markdownlint/v0.40.0/schema/markdownlint-config-schema.json",
