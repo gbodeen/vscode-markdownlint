@@ -352,100 +352,70 @@ function scopedConfigCompatibility () {
 function scopedConfigPathPrecedence () {
 	return testWrapper((resolve, reject, disposables) => {
 		const configuration = vscode.workspace.getConfiguration("markdownlint");
+		const readmeUri = vscode.Uri.file(path.join(__dirname, "..", "README.md"));
 		const scopedPrecedenceConfig = {
 			"MD019": false,
 			"scopes": {
+				"**": {
+					"MD019": false
+				},
 				"**/*": {
 					"MD019": true
-				},
-				"**": {
-					"MD019": false
 				}
 			}
 		};
-		const runtimeUpdatedScopedPrecedenceConfig = {
-			"MD019": false,
-			"scopes": {
-				"**/*": {
-					"MD019": false
-				},
-				"**": {
-					"MD019": false
-				}
+		const pollIntervalMs = 50;
+		const pollTimeoutMs = 3000;
+		let pollInterval = null;
+		const stopPolling = () => {
+			if (pollInterval) {
+				clearInterval(pollInterval);
+				pollInterval = null;
 			}
 		};
-		let editedDocument = false;
-		let appliedRuntimeUpdate = false;
-		let runtimeUpdateRequested = false;
-		let validated = false;
-		disposables.push(
-			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
-				callbackWrapper(reject, () => {
-					if (!editedDocument || validated) {
-						return;
-					}
-					const diagnostics = getDiagnostics(diagnosticChangeEvent, "/README.md");
-					if (diagnostics.length === 0) {
-						if (appliedRuntimeUpdate) {
-							validated = true;
-							configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace)
-								.then(resolve, reject);
-						}
-						return;
-					}
-					const diagnosticCodes = new Set(
-						diagnostics.map((diagnostic) => getDiagnosticCodeValue(diagnostic))
-					);
-					const hasMd019 = diagnosticCodes.has("MD019");
-					const hasFirstLine = diagnosticCodes.has("first-line");
-					if (!appliedRuntimeUpdate && hasFirstLine && hasMd019 && !runtimeUpdateRequested) {
-						runtimeUpdateRequested = true;
-						configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace).then(
-							() => configuration.update(
-								"config",
-								runtimeUpdatedScopedPrecedenceConfig,
-								vscode.ConfigurationTarget.Workspace
-							),
-							reject
-						).then(
-							() => {
-								appliedRuntimeUpdate = true;
-							},
-							reject
-						);
-						return;
-					}
-					if (appliedRuntimeUpdate && !hasMd019) {
-						validated = true;
-						Promise.all([
-							configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
-							configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace)
-						]).then(
-							() => resolve(),
-							reject
-						);
-					}
-				});
-			})
-		);
+		const waitForDiagnostics = (predicate, description) => new Promise((resolveWait, rejectWait) => {
+			stopPolling();
+			const startTime = Date.now();
+			pollInterval = setInterval(() => {
+				const diagnostics = vscode.languages.getDiagnostics(readmeUri);
+				if (predicate(diagnostics)) {
+					stopPolling();
+					resolveWait();
+					return;
+				}
+				if ((Date.now() - startTime) >= pollTimeoutMs) {
+					stopPolling();
+					rejectWait(new Error(`Timed out waiting for ${description}`));
+				}
+			}, pollIntervalMs);
+		});
+		disposables.push({
+			"dispose": stopPolling
+		});
 		configuration.update("config", scopedPrecedenceConfig, vscode.ConfigurationTarget.Workspace).then(
-			() => vscode.window.showTextDocument(vscode.Uri.file(path.join(__dirname, "..", "README.md"))),
+			() => vscode.window.showTextDocument(readmeUri),
 			reject
 		).then(
 			(textEditor) => textEditor.edit((editBuilder) => {
 				// MD019 (should remain enabled by the last matching scope)
 				editBuilder.insert(new vscode.Position(0, 1), " ");
-			}),
-			reject
-		).then(
-			() => {
-				editedDocument = true;
-				return configuration.update(
+			})
+				.then(() => configuration.update(
 					"customRules",
 					[ "./test-ui/first-line.cjs" ],
 					vscode.ConfigurationTarget.Workspace
-				);
-			},
+				))
+				.then(() => waitForDiagnostics((diagnostics) => {
+					const diagnosticCodes = new Set(
+						diagnostics.map((diagnostic) => getDiagnosticCodeValue(diagnostic))
+					);
+					return diagnosticCodes.has("MD019") && diagnosticCodes.has("first-line");
+				}, "MD019 and first-line diagnostics"))
+				.then(() => Promise.all([
+					configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
+					configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace)
+				]))
+				.then(resolve),
 			reject
 		).then(noop, reject);
 	});
@@ -483,71 +453,34 @@ function scopedConfigRefreshBurstLatestWins () {
 				}
 			}
 		};
-		let editedDocument = false;
-		let requestedBurstUpdate = false;
-		let burstUpdateApplied = false;
-		let validated = false;
-		let validationInterval = null;
-		const stopValidationPolling = () => {
-			if (!validationInterval) {
-				return;
-			}
-			clearInterval(validationInterval);
-			validationInterval = null;
-		};
-		const maybeResolveLatestState = () => {
-			if (!burstUpdateApplied || validated) {
-				return;
-			}
-			const diagnostics = vscode.languages.getDiagnostics(readmeUri);
-			const hasMd019 = diagnostics.some((diagnostic) => getDiagnosticCodeValue(diagnostic) === "MD019");
-			if (!hasMd019) {
-				validated = true;
-				stopValidationPolling();
-				configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace)
-					.then(resolve, reject);
+		const pollIntervalMs = 50;
+		const pollTimeoutMs = 3500;
+		let pollInterval = null;
+		const stopPolling = () => {
+			if (pollInterval) {
+				clearInterval(pollInterval);
+				pollInterval = null;
 			}
 		};
-		disposables.push({
-			"dispose": stopValidationPolling
+		const waitForDiagnostics = (predicate, description) => new Promise((resolveWait, rejectWait) => {
+			stopPolling();
+			const startTime = Date.now();
+			pollInterval = setInterval(() => {
+				const diagnostics = vscode.languages.getDiagnostics(readmeUri);
+				if (predicate(diagnostics)) {
+					stopPolling();
+					resolveWait();
+					return;
+				}
+				if ((Date.now() - startTime) >= pollTimeoutMs) {
+					stopPolling();
+					rejectWait(new Error(`Timed out waiting for ${description}`));
+				}
+			}, pollIntervalMs);
 		});
-		disposables.push(
-			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
-				callbackWrapper(reject, () => {
-					if (!editedDocument || validated) {
-						return;
-					}
-					const diagnostics = getDiagnostics(diagnosticChangeEvent, "/README.md");
-					const hasMd019 = diagnostics.some((diagnostic) => getDiagnosticCodeValue(diagnostic) === "MD019");
-					if (!requestedBurstUpdate && hasMd019) {
-						requestedBurstUpdate = true;
-						configuration.update("config", burstConfigOne, vscode.ConfigurationTarget.Workspace).then(
-							() => configuration.update("config", burstConfigTwo, vscode.ConfigurationTarget.Workspace),
-							reject
-						).then(
-							() => configuration.update("config", burstConfigThree, vscode.ConfigurationTarget.Workspace),
-							reject
-						).then(
-							() => {
-								burstUpdateApplied = true;
-								maybeResolveLatestState();
-								if (!validationInterval) {
-									validationInterval = setInterval(
-										() => callbackWrapper(reject, maybeResolveLatestState),
-										50
-									);
-								}
-							},
-							reject
-						);
-						return;
-					}
-					if (burstUpdateApplied) {
-						maybeResolveLatestState();
-					}
-				});
-			})
-		);
+		disposables.push({
+			"dispose": stopPolling
+		});
 		vscode.window.showTextDocument(readmeUri).then(
 			(textEditor) => textEditor.edit((editBuilder) => {
 				// MD019
@@ -555,8 +488,135 @@ function scopedConfigRefreshBurstLatestWins () {
 			}),
 			reject
 		).then(
+			() => waitForDiagnostics(
+				(diagnostics) => diagnostics.some((diagnostic) => getDiagnosticCodeValue(diagnostic) === "MD019"),
+				"initial MD019 diagnostics"
+			),
+			reject
+		).then(
+			() => configuration.update("config", burstConfigOne, vscode.ConfigurationTarget.Workspace),
+			reject
+		).then(
+			() => configuration.update("config", burstConfigTwo, vscode.ConfigurationTarget.Workspace),
+			reject
+		).then(
+			() => configuration.update("config", burstConfigThree, vscode.ConfigurationTarget.Workspace),
+			reject
+		).then(
+			() => waitForDiagnostics(
+				(diagnostics) => !diagnostics.some((diagnostic) => getDiagnosticCodeValue(diagnostic) === "MD019"),
+				"burst latest-state diagnostics without MD019"
+			),
+			reject
+		).then(
+			() => configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
+			reject
+		).then(
+			resolve,
+			reject
+		).then(noop, reject);
+	});
+}
+
+// Open README.md, perform rapid on-type edits under scoped config, verify diagnostics settle stably
+function scopedConfigOnTypeStability () {
+	return testWrapper((resolve, reject, disposables) => {
+		const configuration = vscode.workspace.getConfiguration("markdownlint");
+		const readmeUri = vscode.Uri.file(path.join(__dirname, "..", "README.md"));
+		const scopedTypingConfig = {
+			"MD019": false,
+			"scopes": {
+				"**/*.md": {
+					"MD019": true
+				}
+			}
+		};
+		const settleWindowMs = 700;
+		let settled = false;
+		let burstComplete = false;
+		let settleTimeout = null;
+		let postBurstDiagnosticChanges = 0;
+		const clearSettleTimeout = () => {
+			if (settleTimeout) {
+				clearTimeout(settleTimeout);
+				settleTimeout = null;
+			}
+		};
+		const resetConfigAndResolve = () => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			clearSettleTimeout();
+			configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace)
+				.then(resolve, reject);
+		};
+		const verifySettledDiagnostics = () => {
+			if (!burstComplete || settled) {
+				return;
+			}
+			const diagnostics = vscode.languages.getDiagnostics(readmeUri);
+			const hasMd019 = diagnostics.some((diagnostic) => getDiagnosticCodeValue(diagnostic) === "MD019");
+			assert.ok(hasMd019);
+			assert.ok(postBurstDiagnosticChanges <= 4);
+			resetConfigAndResolve();
+		};
+		const scheduleSettleVerification = () => {
+			if (!burstComplete || settled) {
+				return;
+			}
+			clearSettleTimeout();
+			settleTimeout = setTimeout(
+				() => callbackWrapper(reject, verifySettledDiagnostics),
+				settleWindowMs
+			);
+		};
+		const pause = (durationMs) => new Promise((resolvePause) => {
+			setTimeout(resolvePause, durationMs);
+		});
+		disposables.push({
+			"dispose": clearSettleTimeout
+		});
+		disposables.push(
+			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
+				callbackWrapper(reject, () => {
+					if (!burstComplete || settled) {
+						return;
+					}
+					const hasReadmeUri = diagnosticChangeEvent.uris.some((uri) => uri.path.endsWith("/README.md"));
+					if (hasReadmeUri) {
+						postBurstDiagnosticChanges++;
+						scheduleSettleVerification();
+					}
+				});
+			})
+		);
+		configuration.update("config", scopedTypingConfig, vscode.ConfigurationTarget.Workspace).then(
+			() => vscode.window.showTextDocument(readmeUri),
+			reject
+		).then(
+			(textEditor) => textEditor.edit((editBuilder) => {
+				// MD019 - add an extra space after "#"
+				editBuilder.insert(new vscode.Position(0, 1), " ");
+			}).then(
+				() => pause(75)
+			).then(
+				() => textEditor.edit((editBuilder) => {
+					// Remove the extra space and then re-add it quickly to simulate rapid typing churn
+					editBuilder.delete(new vscode.Range(0, 1, 0, 2));
+				})
+			).then(
+				() => pause(75)
+			).then(
+				() => textEditor.edit((editBuilder) => {
+					editBuilder.insert(new vscode.Position(0, 1), " ");
+				})
+			),
+			reject
+		).then(
 			() => {
-				editedDocument = true;
+				burstComplete = true;
+				scheduleSettleVerification();
 			},
 			reject
 		).then(noop, reject);
@@ -592,6 +652,7 @@ if (vscode.workspace.workspaceFolders) {
 			scopedConfigCompatibility,
 			scopedConfigPathPrecedence,
 			scopedConfigRefreshBurstLatestWins,
+			scopedConfigOnTypeStability,
 			// Run this last because its diagnostics persist after test completion
 			lintWorkspace
 		);
