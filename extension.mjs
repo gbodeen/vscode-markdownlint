@@ -376,29 +376,6 @@ function hasOwn (object, propertyName) {
 	return Object.prototype.hasOwnProperty.call(object, propertyName);
 }
 
-function applyScopedRuleOverrides (target, scopeConfig) {
-	for (const [
-		ruleName,
-		ruleValue
-	] of Object.entries(scopeConfig)) {
-		if (hasOwn(target, ruleName)) {
-			delete target[ruleName];
-		}
-		target[ruleName] = ruleValue;
-	}
-}
-
-function scopedSelectorMatches (relativePath, selector, warnings) {
-	try {
-		return micromatch.isMatch(relativePath, selector);
-	} catch {
-		warnings.push(
-			`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": selector is not a valid glob expression.`
-		);
-		return false;
-	}
-}
-
 function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 	const context = (typeof contextOrIsNonFileEditor === "boolean") ?
 		{
@@ -410,13 +387,39 @@ function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 	const relativePath = (typeof context?.relativePath === "string") ?
 		context.relativePath :
 		null;
+	const own = hasOwn;
+	const scopeWarningPrefix = `${sectionConfig}.${sectionConfigScopes}`;
+
+	function applyScopedRuleOverrides (target, scopeConfig) {
+		for (const [
+			ruleName,
+			ruleValue
+		] of Object.entries(scopeConfig)) {
+			if (own(target, ruleName)) {
+				delete target[ruleName];
+			}
+			target[ruleName] = ruleValue;
+		}
+	}
+
+	function scopedSelectorMatches (matchPath, selector, warnings) {
+		try {
+			return micromatch.isMatch(matchPath, selector);
+		} catch {
+			warnings.push(
+				`Ignoring malformed "${scopeWarningPrefix}.${selector}": selector is not a valid glob expression.`
+			);
+			return false;
+		}
+	}
+
 	/**
 	 * Parses and validates scoped entries while preserving declaration order.
 	 *
 	 * @returns {{globalConfig: Object.<string, any>, validScopes: Array<[string, Object.<string, any>]>, warnings: string[]}}
 	 */
 	function parseScopedConfig () {
-		if (!hasOwn(config, sectionConfigScopes)) {
+		if (!own(config, sectionConfigScopes)) {
 			return {
 				"globalConfig": config,
 				"validScopes": [],
@@ -457,7 +460,7 @@ function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 					// eslint-disable-next-line max-len
 					`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": value must be an object containing only markdownlint rule settings.`
 				);
-			} else if (hasOwn(scopeConfig, sectionConfigScopes)) {
+			} else if (own(scopeConfig, sectionConfigScopes)) {
 				warnings.push(
 					// eslint-disable-next-line max-len
 					`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": nested "${sectionConfigScopes}" is not supported.`

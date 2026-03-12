@@ -51,6 +51,66 @@ function pause (durationMs) {
 	});
 }
 
+function runCommandAndWaitForTerminal (commandName, expectedTerminalName, disposables) {
+	return new Promise((resolve, reject) => {
+		const pollIntervalMs = 50;
+		const pollTimeoutMs = 3000;
+		let pollInterval = null;
+		let pollTimeout = null;
+		let settled = false;
+		const clearWaitState = () => {
+			if (pollInterval) {
+				clearInterval(pollInterval);
+				pollInterval = null;
+			}
+			if (pollTimeout) {
+				clearTimeout(pollTimeout);
+				pollTimeout = null;
+			}
+		};
+		const settle = (callback) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			clearWaitState();
+			callback();
+		};
+		const maybeResolveForTerminal = () => {
+			const terminal = vscode.window.terminals.find(
+				(openTerminal) => openTerminal.name === expectedTerminalName
+			);
+			if (terminal) {
+				settle(resolve);
+			}
+		};
+		disposables.push(
+			{
+				"dispose": clearWaitState
+			},
+			vscode.window.onDidOpenTerminal((terminal) => {
+				callbackWrapper(reject, () => {
+					if (terminal.name === expectedTerminalName) {
+						settle(resolve);
+					}
+				});
+			})
+		);
+		pollInterval = setInterval(
+			() => callbackWrapper(reject, maybeResolveForTerminal),
+			pollIntervalMs
+		);
+		pollTimeout = setTimeout(
+			() => settle(() => reject(new Error(`Timed out waiting for terminal "${expectedTerminalName}"`))),
+			pollTimeoutMs
+		);
+		vscode.commands.executeCommand(commandName).then(
+			maybeResolveForTerminal,
+			(error) => settle(() => reject(error))
+		);
+	});
+}
+
 function getDiagnostics (diagnosticChangeEvent, pathEndsWith) {
 	const uris = diagnosticChangeEvent.uris.filter(
 		(uri) => (uri.scheme === "file") && (uri.path.endsWith(pathEndsWith))
@@ -658,17 +718,11 @@ function scopedConfigOnTypeStability () {
 // Run lintWorkspace command
 function lintWorkspace () {
 	return testWrapper((resolve, reject, disposables) => {
-		disposables.push(
-			vscode.window.onDidOpenTerminal((terminal) => {
-				callbackWrapper(reject, () => {
-					assert.equal(terminal.name, "Lint all Markdown files in the workspace with markdownlint");
-					// Unable to examine contents of terminal using VS Code API
-					resolve();
-				});
-			})
-		);
-		vscode.commands.executeCommand("markdownlint.lintWorkspace")
-			.then(noop, reject);
+		runCommandAndWaitForTerminal(
+			"markdownlint.lintWorkspace",
+			"Lint all Markdown files in the workspace with markdownlint",
+			disposables
+		).then(resolve, reject);
 	});
 }
 
