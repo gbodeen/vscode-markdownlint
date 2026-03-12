@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: planning
-stopped_at: Phase 3 planned
-last_updated: "2026-03-12T00:10:35.394Z"
-last_activity: 2026-03-11 - Completed Phase 2 Plan 03 execution
+status: in_progress
+stopped_at: Completed 03-lint-flow-parity-and-runtime-reliability-01-PLAN.md
+last_updated: "2026-03-12T00:39:20.820Z"
+last_activity: 2026-03-12 - Completed Phase 3 Plan 01 execution
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 8
-  completed_plans: 5
-  percent: 100
+  completed_plans: 6
+  percent: 75
 ---
 
 # Project State
@@ -26,18 +26,18 @@ See: .planning/PROJECT.md (updated 2026-03-06)
 ## Current Position
 
 Phase: 3 of 4 (Lint Flow Parity and Runtime Reliability)
-Plan: 0 of TBD in current phase
-Status: Phase 2 complete; ready for next-phase planning/execution
-Last activity: 2026-03-11 - Completed Phase 2 Plan 03 execution
+Plan: 1 of 3 in current phase
+Status: Phase 3 in progress; Plan 01 complete
+Last activity: 2026-03-12 - Completed Phase 3 Plan 01 execution
 
-Progress: [██████████] 100%
+Progress: [████████░░] 75%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 5
-- Average duration: 16 min
-- Total execution time: 1.3 hours
+- Total plans completed: 6
+- Average duration: 14.5 min
+- Total execution time: 1.45 hours
 
 **By Phase:**
 
@@ -45,11 +45,11 @@ Progress: [██████████] 100%
 |-------|-------|-------|----------|
 | 1. Config Compatibility and Scoped Schema | 2 | 38 min | 19 min |
 | 2. Deterministic Path-Based Rule Resolution | 3 | 41 min | 13.7 min |
-| 3. Lint Flow Parity and Runtime Reliability | 0 | 0 min | - |
+| 3. Lint Flow Parity and Runtime Reliability | 1 | 8 min | 8 min |
 | 4. Verification and Adoption Documentation | 0 | 0 min | - |
 
 **Recent Trend:**
-- Last 5 plans: 01-P01, 01-P02, 02-P01, 02-P02, 02-P03
+- Last 5 plans: 01-P02, 02-P01, 02-P02, 02-P03, 03-P01
 - Trend: Stable
 
 *Updated after each plan completion*
@@ -58,6 +58,7 @@ Progress: [██████████] 100%
 | Phase 02-deterministic-path-based-rule-resolution P01 | 5 min | 3 tasks | 1 files |
 | Phase 02-deterministic-path-based-rule-resolution P02 | 4 min | 3 tasks | 2 files |
 | Phase 02-deterministic-path-based-rule-resolution P03 | 32 min | 3 tasks | 3 files |
+| Phase 03-lint-flow-parity-and-runtime-reliability P01 | 8m | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -79,6 +80,8 @@ Recent decisions affecting current work:
 - [Phase 02-deterministic-path-based-rule-resolution]: Validate scoped precedence in extension-host diagnostics flow, not only in unit resolver tests.
 - [Phase 02-deterministic-path-based-rule-resolution]: Assert runtime config-change resilience by mutating markdownlint.config during active integration tests and confirming diagnostics refresh.
 - [Phase 02-deterministic-path-based-rule-resolution]: Document pre-existing extension.mjs lint failures in deferred-items to preserve plan scope.
+- [Phase 03-lint-flow-parity-and-runtime-reliability]: Normalize scoped matching paths to POSIX with Windows drive/UNC canonical casing before computing relative keys.
+- [Phase 03-lint-flow-parity-and-runtime-reliability]: Resolve workspace lint config per concrete file target via the same resolver used by markdownlintWrapper.
 
 ### Pending Todos
 
@@ -90,6 +93,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-03-12T00:10:35.386Z
-Stopped at: Phase 3 planned
-Resume file: .planning/phases/03-lint-flow-parity-and-runtime-reliability/03-01-PLAN.md
+Last session: 2026-03-12T00:39:20.815Z
+Stopped at: Completed 03-lint-flow-parity-and-runtime-reliability-01-PLAN.md
+Resume file: None

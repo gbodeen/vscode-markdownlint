@@ -23,8 +23,8 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Linting Parity
 
-- [ ] **PARI-01**: Effective rule resolution for a file is identical between active-document linting and workspace linting
-- [ ] **PARI-02**: Matching uses normalized workspace-relative paths so behavior is consistent across supported platforms
+- [x] **PARI-01**: Effective rule resolution for a file is identical between active-document linting and workspace linting
+- [x] **PARI-02**: Matching uses normalized workspace-relative paths so behavior is consistent across supported platforms
 
 ### Reliability and Performance
 
@@ -71,8 +71,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | RESO-02 | Phase 2 | Complete |
 | RESO-03 | Phase 2 | Complete |
 | RESO-04 | Phase 2 | Complete |
-| PARI-01 | Phase 3 | Pending |
-| PARI-02 | Phase 3 | Pending |
+| PARI-01 | Phase 3 | Complete |
+| PARI-02 | Phase 3 | Complete |
 | PERF-01 | Phase 3 | Pending |
 | PERF-02 | Phase 3 | Pending |
 | TEST-01 | Phase 4 | Pending |
