@@ -646,12 +646,100 @@ async function getConfig (fs, configuration, options = {}) {
 	return normalizedScopedConfig.config;
 }
 
+async function getEffectiveConfigForLintTarget (fs, configuration, options = {}) {
+	const {
+		targetUri,
+		workspaceFolderUri,
+		logWarning
+	} = options;
+	return getConfig(fs, configuration, {
+		"uri": targetUri,
+		workspaceFolderUri,
+		logWarning
+	});
+}
+
 // Returns an array of args entries for the config path for the user/workspace
 function getConfigFileArguments (configuration) {
 	const configFile = configuration.get(sectionConfigFile);
 	/** @type {string[]} */
 	const configFileArguments = (configFile?.length > 0) ? [ "--config", expandTildePath(configFile, os) ] : [];
 	return configFileArguments;
+}
+
+function getLintWorkspaceGlobs (configuration) {
+	const lintWorkspaceGlobs = configuration.get(sectionLintWorkspaceGlobs);
+	return Array.isArray(lintWorkspaceGlobs) ?
+		lintWorkspaceGlobs.filter((glob) => typeof glob === "string") :
+		[];
+}
+
+function splitLintWorkspaceGlobs (lintWorkspaceGlobs) {
+	/** @type {string[]} */
+	const includeGlobs = [];
+	/** @type {string[]} */
+	const excludeGlobs = [];
+	for (const lintWorkspaceGlob of lintWorkspaceGlobs) {
+		const trimmedGlob = lintWorkspaceGlob.trim();
+		if (!trimmedGlob) {
+			continue;
+		}
+		if (trimmedGlob.startsWith("!")) {
+			excludeGlobs.push(trimmedGlob.slice(1));
+			continue;
+		}
+		if (trimmedGlob.startsWith("#")) {
+			excludeGlobs.push(trimmedGlob.slice(1));
+			continue;
+		}
+		includeGlobs.push(trimmedGlob);
+	}
+	return {
+		includeGlobs,
+		excludeGlobs
+	};
+}
+
+function shouldExcludeWorkspaceLintUri (fileUri, workspaceFolderUri, excludeGlobs) {
+	if (excludeGlobs.length === 0) {
+		return false;
+	}
+	const relativePath = getScopedConfigRelativePath(fileUri, workspaceFolderUri);
+	if (!relativePath) {
+		return true;
+	}
+	return excludeGlobs.some((excludeGlob) => {
+		try {
+			return micromatch.isMatch(relativePath, excludeGlob);
+		} catch {
+			return false;
+		}
+	});
+}
+
+async function getLintWorkspaceTargetUris (configuration, workspaceFolderUri) {
+	const lintWorkspaceGlobs = getLintWorkspaceGlobs(configuration);
+	const {
+		includeGlobs,
+		excludeGlobs
+	} = splitLintWorkspaceGlobs(lintWorkspaceGlobs);
+	/** @type {Map<string, vscode.Uri>} */
+	const uriByString = new Map();
+	for (const includeGlob of includeGlobs) {
+		const pattern = new vscode.RelativePattern(workspaceFolderUri, includeGlob);
+		let fileUris = [];
+		try {
+			fileUris = await vscode.workspace.findFiles(pattern);
+		} catch {
+			continue;
+		}
+		for (const fileUri of fileUris) {
+			uriByString.set(fileUri.toString(), fileUri);
+		}
+	}
+	return [ ...uriByString.values() ]
+		.filter((fileUri) => !shouldExcludeWorkspaceLintUri(fileUri, workspaceFolderUri, excludeGlobs))
+		.sort((uriA, uriB) => uriA.toString().localeCompare(uriB.toString()));
 }
 
 // Returns custom rule configuration for user/workspace
@@ -708,15 +796,16 @@ async function markdownlintWrapper (document) {
 	const independentDocument = !schemeFileSystemLike.has(scheme);
 	const name = posixPath(document.uri.fsPath);
 	const workspaceFolderUri = getDocumentWorkspaceFolderUri(document.uri);
+	const configWorkspaceFolderUri = getOwningWorkspaceFolderUri(document.uri);
 	const fs = independentDocument ?
 		new FsNull() :
 		new FsWrapper(workspaceFolderUri);
 	const configuration = vscode.workspace.getConfiguration(extensionDisplayName, document.uri);
 	const errorSeverity = getDiagnosticSeverity(configuration, sectionSeverityForError, diagnosticSeverityWarning);
 	const warningSeverity = getDiagnosticSeverity(configuration, sectionSeverityForWarning, diagnosticSeverityInformation);
-	const config = await getConfig(fs, configuration, {
-		"uri": document.uri,
-		workspaceFolderUri
+	const config = await getEffectiveConfigForLintTarget(fs, configuration, {
+		"targetUri": document.uri,
+		"workspaceFolderUri": configWorkspaceFolderUri
 	});
 	const directory = independentDocument ?
 		null :
@@ -789,30 +878,39 @@ function lintWorkspace (logString) {
 				logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
 				const fs = new FsWrapper(workspaceFolderUri);
 				const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
-				return getConfig(fs, configuration, {
-					"uri": workspaceFolderUri,
-					workspaceFolderUri,
-					"logWarning": logString
-				})
-					.then((config) => getOptionsDefault(fs, configuration, config))
-					.then((optionsDefault) => {
-						const parameters = {
-						fs,
-						"argv": configuration.get(sectionLintWorkspaceGlobs),
-						"directory": posixPath(workspaceFolderUri.fsPath),
-						"logMessage": logString,
-						"logError": logString,
-						"noImport": getNoImport(workspaceFolderUri.scheme),
-						optionsDefault,
-						"optionsOverride": getOptionsOverride()
-					};
-					return markdownlintCli2(parameters)
-						.catch((error) => import("./stringify-error.mjs").then(
-							(stringifyError) => logString(errorExceptionPrefix + stringifyError.default(error))
-						))
-						.then(() => logString(""));
-				});
-		}),
+				return getLintWorkspaceTargetUris(configuration, workspaceFolderUri)
+					.then((targetUris) => targetUris.reduce(
+						(targetPromise, targetUri) => targetPromise
+							.then(() => getEffectiveConfigForLintTarget(fs, configuration, {
+								targetUri,
+								workspaceFolderUri,
+								"logWarning": logString
+							}))
+							.then((config) => getOptionsDefault(fs, configuration, config))
+							.then((optionsDefault) => {
+								const parameters = {
+									fs,
+									"argv": [
+										`:${posixPath(targetUri.fsPath)}`,
+										...getConfigFileArguments(configuration)
+									],
+									"directory": posixPath(workspaceFolderUri.fsPath),
+									"logMessage": logString,
+									"logError": logString,
+									"noGlobs": true,
+									"noImport": getNoImport(workspaceFolderUri.scheme),
+									optionsDefault,
+									"optionsOverride": getOptionsOverride()
+								};
+								return markdownlintCli2(parameters)
+									.catch((error) => import("./stringify-error.mjs").then(
+										(stringifyError) => logString(errorExceptionPrefix + stringifyError.default(error))
+									));
+							}),
+						Promise.resolve()
+					))
+					.then(() => logString(""));
+			}),
 		Promise.resolve()
 	);
 }
