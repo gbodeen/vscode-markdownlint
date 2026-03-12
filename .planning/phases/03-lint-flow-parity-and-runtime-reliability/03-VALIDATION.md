@@ -19,18 +19,18 @@ created: 2026-03-11
 |----------|-------|
 | **Framework** | node:test + VS Code extension host integration harness |
 | **Config file** | Existing repo configuration (`package.json` scripts + test-ui harness) |
-| **Quick run command** | `node --test test/scoped-config-test.mjs` |
+| **Quick run command** | `npm run compile && node --test test/scoped-config-test.mjs --test-name-pattern "PARI|PERF"` |
 | **Full suite command** | `npm run compile && node --test test/scoped-config-test.mjs && npm run test-ui` |
-| **Estimated runtime** | ~180 seconds |
+| **Estimated runtime** | ~90 seconds (quick) / ~180 seconds (full) |
 
 ---
 
 ## Sampling Rate
 
-- **After every task commit:** Run `node --test test/scoped-config-test.mjs`
+- **After every task commit:** Run `npm run compile && node --test test/scoped-config-test.mjs --test-name-pattern "PARI|PERF"`
 - **After every plan wave:** Run `npm run compile && node --test test/scoped-config-test.mjs && npm run test-ui`
 - **Before `$gsd-verify-work`:** Full suite must be green
-- **Max feedback latency:** 180 seconds
+- **Max feedback latency:** 90 seconds
 
 ---
 
@@ -66,7 +66,7 @@ All phase behaviors have automated verification.
 - [ ] Sampling continuity: no 3 consecutive tasks without automated verify
 - [ ] Wave 0 covers all MISSING references
 - [ ] No watch-mode flags
-- [ ] Feedback latency < 180s
+- [ ] Feedback latency < 90s
 - [ ] `nyquist_compliant: true` set in frontmatter
 
 **Approval:** pending
