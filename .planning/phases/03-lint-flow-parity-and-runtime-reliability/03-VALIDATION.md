@@ -1,15 +1,16 @@
 ---
 phase: 03
 slug: lint-flow-parity-and-runtime-reliability
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: ready
+nyquist_compliant: true
+wave_0_complete: true
 created: 2026-03-11
+updated: 2026-03-12
 ---
 
-# Phase 03 — Validation Strategy
+# Phase 03 - Validation Strategy
 
-> Per-phase validation contract for feedback sampling during execution.
+> Nyquist validation contract aligned to final Plan 01-03 task IDs and requirement IDs.
 
 ---
 
@@ -25,32 +26,43 @@ created: 2026-03-11
 
 ---
 
-## Sampling Rate
+## Wave-Level Sampling Cadence
 
-- **After every task commit:** Run `npm run compile && node --test test/scoped-config-test.mjs --test-name-pattern "PARI|PERF"`
-- **After every plan wave:** Run `npm run compile && node --test test/scoped-config-test.mjs && npm run test-ui`
-- **Before `$gsd-verify-work`:** Full suite must be green
-- **Max feedback latency:** 90 seconds
+| Wave | Plans | Sampling cadence | Commands |
+|------|-------|------------------|----------|
+| 1 | 03-01 | After each task commit | `npm run compile` + `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-0[12]"` |
+| 2 | 03-02 | After each task commit, plus wave-close integration run | `npm run compile`, `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-01|PARI-02"`, `npm run test-ui` |
+| 3 | 03-03 | After each task commit, with responsiveness regression gate | `npm run compile`, `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-0[12]"`, `npm run test-ui` |
+| Final gate | All of Phase 03 | Before verification handoff | `npm run compile && node --test test/scoped-config-test.mjs && npm run test-ui` |
+
+---
+
+## Requirement Traceability Matrix
+
+| Requirement | Covered by tasks | Runnable checks | Sign-off condition |
+|-------------|------------------|-----------------|--------------------|
+| PARI-01 | 03-01-02, 03-01-03, 03-02-03, 03-03-01, 03-03-03 | `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-01"` and `npm run test-ui` | Same-file lint parity holds across active and workspace flows with scoped config changes |
+| PARI-02 | 03-01-01, 03-01-03, 03-03-01, 03-03-03 | `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-02"` | Path normalization keeps equivalent forms deterministic and outside-workspace fallback intact |
+| PERF-01 | 03-03-01, 03-03-02 | `npm run test-ui` (`scopedConfigOnTypeStability`) | On-type diagnostics settle around throttle cadence without persistent jitter |
+| PERF-02 | 03-02-01, 03-02-02, 03-02-03 | `npm run test-ui` (`scopedConfigRefreshBurstLatestWins`) | Config burst updates clear stale state and converge to latest diagnostics |
 
 ---
 
 ## Per-Task Verification Map
 
-| Task ID | Plan | Wave | Requirement | Test Type | Automated Command | File Exists | Status |
-|---------|------|------|-------------|-----------|-------------------|-------------|--------|
-| 03-01-01 | 01 | 1 | PARI-01 | integration | `npm run test-ui` | ✅ | ⬜ pending |
-| 03-01-02 | 01 | 1 | PARI-02 | unit | `node --test test/scoped-config-test.mjs` | ✅ | ⬜ pending |
-| 03-02-01 | 02 | 2 | PERF-02 | integration | `npm run test-ui` | ✅ | ⬜ pending |
-| 03-03-01 | 03 | 2 | PERF-01 | integration | `npm run test-ui` | ✅ | ⬜ pending |
-| 03-03-02 | 03 | 2 | PARI-01, PARI-02, PERF-01, PERF-02 | compile + integration | `npm run compile && npm run test-ui` | ✅ | ⬜ pending |
+| Task ID | Plan | Wave | Requirement(s) | Verification command(s) | Status |
+|---------|------|------|----------------|--------------------------|--------|
+| 03-01-01 | 01 | 1 | PARI-02 | `npm run compile` + `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-02|outside-workspace|no-match"` | ✅ complete |
+| 03-01-02 | 01 | 1 | PARI-01 | `npm run compile` + `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-01"` | ✅ complete |
+| 03-01-03 | 01 | 1 | PARI-01, PARI-02 | `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-0[12]"` | ✅ complete |
+| 03-02-01 | 02 | 2 | PERF-02, PARI-01 | `npm run compile` + `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-01|PARI-02"` | ✅ complete |
+| 03-02-02 | 02 | 2 | PERF-02, PARI-01 | `npm run compile` + `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-01"` | ✅ complete |
+| 03-02-03 | 02 | 2 | PERF-02, PARI-01 | `npm run test-ui` | ✅ complete |
+| 03-03-01 | 03 | 3 | PERF-01, PARI-01, PARI-02 | `npm run compile` + `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-01|PARI-02"` | ✅ complete |
+| 03-03-02 | 03 | 3 | PERF-01 | `npm run test-ui` | ✅ complete |
+| 03-03-03 | 03 | 3 | PARI-01, PARI-02, PERF-01, PERF-02 | `node --test test/scoped-config-test.mjs --test-name-pattern "PARI-0[12]"` | ✅ complete |
 
-*Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
-
----
-
-## Wave 0 Requirements
-
-Existing infrastructure covers all phase requirements.
+*Status legend: ✅ complete*
 
 ---
 
@@ -60,13 +72,13 @@ All phase behaviors have automated verification.
 
 ---
 
-## Validation Sign-Off
+## Validation Sign-Off Criteria
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 90s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] Every phase requirement ID maps to runnable automated commands
+- [x] Every Phase 03 task ID has an explicit verification command
+- [x] Wave-level sampling cadence is explicit for waves 1, 2, and 3
+- [x] Verification commands are non-watch and CI-safe
+- [x] Full-suite gate is defined before phase verification handoff
+- [x] `nyquist_compliant: true` and `wave_0_complete: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** Ready for Phase 03 verification execution (`$gsd-verify-work`)
