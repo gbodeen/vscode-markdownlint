@@ -281,10 +281,10 @@ Concrete `MD007` override example:
 
 Expected outcomes:
 
-| File path | Matching selectors | Effective `MD007.indent` |
-| --- | --- | --- |
-| `docs/guide.md` | none | `2` |
-| `packages/lint/test/rules.md` | `**/test/*.md` | `4` |
+| File path                     | Matching selectors | Effective `MD007.indent` |
+| ----------------------------- | ------------------ | ------------------------ |
+| `docs/guide.md`               | none               | `2`                      |
+| `packages/lint/test/rules.md` | `**/test/*.md`     | `4`                      |
 
 When using `extends` in this context:
 

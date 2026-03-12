@@ -45,6 +45,12 @@ function callbackWrapper (reject, callback) {
 	Promise.resolve().then(callback).catch(reject);
 }
 
+function pause (durationMs) {
+	return new Promise((resolvePause) => {
+		setTimeout(resolvePause, durationMs);
+	});
+}
+
 function getDiagnostics (diagnosticChangeEvent, pathEndsWith) {
 	const uris = diagnosticChangeEvent.uris.filter(
 		(uri) => (uri.scheme === "file") && (uri.path.endsWith(pathEndsWith))
@@ -388,8 +394,8 @@ function scopedConfigPathPrecedence () {
 					stopPolling();
 					rejectWait(new Error(`Timed out waiting for ${description}`));
 				}
-				}, pollIntervalMs);
-			});
+			}, pollIntervalMs);
+		});
 		const diagnosticCodesMatch = (diagnostics, expectedCodes) => {
 			const diagnosticCodes = new Set(
 				diagnostics.map((diagnostic) => getDiagnosticCodeValue(diagnostic))
@@ -423,26 +429,26 @@ function scopedConfigPathPrecedence () {
 				// MD019 (should remain enabled by the last matching scope)
 				editBuilder.insert(new vscode.Position(0, 1), " ");
 			})
-					.then(() => configuration.update(
-						"customRules",
-						[ "./test-ui/first-line.cjs" ],
-						vscode.ConfigurationTarget.Workspace
-					))
-					.then(() => waitForDiagnostics(
-						(diagnostics) => diagnosticCodesMatch(diagnostics, precedenceCodes),
-						"active-document precedence diagnostics (MD019 + first-line)"
-					))
-					.then(() => vscode.commands.executeCommand("markdownlint.lintWorkspace"))
-					.then(() => waitForDiagnostics(
-						(diagnostics) => diagnosticCodesMatch(diagnostics, precedenceCodes),
-						"workspace lint parity diagnostics for the same README target"
-					))
-					.then(() => {
-						disposeParityTerminals();
-					})
-					.then(() => Promise.all([
-						configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
-						configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace)
+				.then(() => configuration.update(
+					"customRules",
+					[ "./test-ui/first-line.cjs" ],
+					vscode.ConfigurationTarget.Workspace
+				))
+				.then(() => waitForDiagnostics(
+					(diagnostics) => diagnosticCodesMatch(diagnostics, precedenceCodes),
+					"active-document precedence diagnostics (MD019 + first-line)"
+				))
+				.then(() => vscode.commands.executeCommand("markdownlint.lintWorkspace"))
+				.then(() => waitForDiagnostics(
+					(diagnostics) => diagnosticCodesMatch(diagnostics, precedenceCodes),
+					"workspace lint parity diagnostics for the same README target"
+				))
+				.then(() => {
+					disposeParityTerminals();
+				})
+				.then(() => Promise.all([
+					configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
+					configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace)
 				]))
 				.then(resolve),
 			reject
@@ -600,13 +606,10 @@ function scopedConfigOnTypeStability () {
 				settleWindowMs
 			);
 		};
-		const pause = (durationMs) => new Promise((resolvePause) => {
-			setTimeout(resolvePause, durationMs);
-		});
-		disposables.push({
-			"dispose": clearSettleTimeout
-		});
 		disposables.push(
+			{
+				"dispose": clearSettleTimeout
+			},
 			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
 				callbackWrapper(reject, () => {
 					if (!burstComplete || settled) {
@@ -677,14 +680,14 @@ const tests = [
 if (vscode.workspace.workspaceFolders) {
 	tests.push(
 		openEditDiffRevert,
-			dynamicWorkspaceSettingsChange,
-			scopedConfigCompatibility,
-			scopedConfigPathPrecedence,
-			scopedConfigRefreshBurstLatestWins,
-			scopedConfigOnTypeStability,
-			// Run this last because its diagnostics persist after test completion
-			lintWorkspace
-		);
+		dynamicWorkspaceSettingsChange,
+		scopedConfigCompatibility,
+		scopedConfigPathPrecedence,
+		scopedConfigRefreshBurstLatestWins,
+		scopedConfigOnTypeStability,
+		// Run this last because its diagnostics persist after test completion
+		lintWorkspace
+	);
 }
 
 module.exports = { tests };

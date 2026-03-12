@@ -376,6 +376,29 @@ function hasOwn (object, propertyName) {
 	return Object.prototype.hasOwnProperty.call(object, propertyName);
 }
 
+function applyScopedRuleOverrides (target, scopeConfig) {
+	for (const [
+		ruleName,
+		ruleValue
+	] of Object.entries(scopeConfig)) {
+		if (hasOwn(target, ruleName)) {
+			delete target[ruleName];
+		}
+		target[ruleName] = ruleValue;
+	}
+}
+
+function scopedSelectorMatches (relativePath, selector, warnings) {
+	try {
+		return micromatch.isMatch(relativePath, selector);
+	} catch {
+		warnings.push(
+			`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": selector is not a valid glob expression.`
+		);
+		return false;
+	}
+}
+
 function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 	const context = (typeof contextOrIsNonFileEditor === "boolean") ?
 		{
@@ -453,7 +476,11 @@ function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 	/**
 	 * Resolves parsed scoped entries for editor context.
 	 *
-	 * @param {{globalConfig: Object.<string, any>, validScopes: Array<[string, Object.<string, any>]>, warnings: string[]}} parsed
+	 * @param {{
+	 *   globalConfig: Object.<string, any>,
+	 *   validScopes: Array<[string, Object.<string, any>]>,
+	 *   warnings: string[]
+	 * }} parsed
 	 */
 	function resolveScopedConfig (parsed) {
 		const {
@@ -461,23 +488,6 @@ function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 			validScopes,
 			warnings
 		} = parsed;
-		/**
-		 * Applies scope keys with deterministic replacement semantics.
-		 *
-		 * @param {Object.<string, any>} target
-		 * @param {Object.<string, any>} scopeConfig
-		 */
-		function applyScopedRuleOverrides (target, scopeConfig) {
-			for (const [
-				ruleName,
-				ruleValue
-			] of Object.entries(scopeConfig)) {
-				if (hasOwn(target, ruleName)) {
-					delete target[ruleName];
-				}
-				target[ruleName] = ruleValue;
-			}
-		}
 		if (isNonFileEditor) {
 			const nonFileScope = validScopes.find(
 				([ selector ]) => selector === scopeSelectorNonFileEditors
@@ -501,27 +511,18 @@ function normalizeScopedConfig (config, contextOrIsNonFileEditor = false) {
 				warnings
 			};
 		}
-		let resolvedConfig = {
+		const resolvedConfig = {
 			...globalConfig
 		};
 		for (const [
 			selector,
 			scopeConfig
 		] of validScopes) {
-			if (selector === scopeSelectorNonFileEditors) {
-				continue;
-			}
-			let selectorMatches = false;
-			try {
-				selectorMatches = micromatch.isMatch(relativePath, selector);
-			} catch {
-				warnings.push(
-					// eslint-disable-next-line max-len
-					`Ignoring malformed "${sectionConfig}.${sectionConfigScopes}.${selector}": selector is not a valid glob expression.`
-				);
-			}
-			if (selectorMatches) {
-				applyScopedRuleOverrides(resolvedConfig, scopeConfig);
+			if (selector !== scopeSelectorNonFileEditors) {
+				const selectorMatches = scopedSelectorMatches(relativePath, selector, warnings);
+				if (selectorMatches) {
+					applyScopedRuleOverrides(resolvedConfig, scopeConfig);
+				}
 			}
 		}
 		return {
@@ -568,7 +569,15 @@ function getScopedConfigMatchPath (uri) {
 	);
 	return normalizedDrivePath.replace(
 		windowsUncPrefixWithRestRe,
-		(match, host, share, rest) => `//${host.toLowerCase()}/${share.toLowerCase()}${rest}`
+		(...replaceArguments) => {
+			const [
+				,
+				host,
+				share,
+				rest
+			] = replaceArguments;
+			return `//${host.toLowerCase()}/${share.toLowerCase()}${rest}`;
+		}
 	);
 }
 
@@ -653,7 +662,7 @@ async function getConfig (fs, configuration, options = {}) {
 	return normalizedScopedConfig.config;
 }
 
-async function getEffectiveConfigForLintTarget (fs, configuration, options = {}) {
+function getEffectiveConfigForLintTarget (fs, configuration, options = {}) {
 	const {
 		targetUri,
 		workspaceFolderUri,
@@ -688,18 +697,13 @@ function splitLintWorkspaceGlobs (lintWorkspaceGlobs) {
 	const excludeGlobs = [];
 	for (const lintWorkspaceGlob of lintWorkspaceGlobs) {
 		const trimmedGlob = lintWorkspaceGlob.trim();
-		if (!trimmedGlob) {
-			continue;
+		if (trimmedGlob) {
+			if (trimmedGlob.startsWith("!") || trimmedGlob.startsWith("#")) {
+				excludeGlobs.push(trimmedGlob.slice(1));
+			} else {
+				includeGlobs.push(trimmedGlob);
+			}
 		}
-		if (trimmedGlob.startsWith("!")) {
-			excludeGlobs.push(trimmedGlob.slice(1));
-			continue;
-		}
-		if (trimmedGlob.startsWith("#")) {
-			excludeGlobs.push(trimmedGlob.slice(1));
-			continue;
-		}
-		includeGlobs.push(trimmedGlob);
 	}
 	return {
 		includeGlobs,
@@ -732,21 +736,18 @@ async function getLintWorkspaceTargetUris (configuration, workspaceFolderUri) {
 	} = splitLintWorkspaceGlobs(lintWorkspaceGlobs);
 	/** @type {Map<string, vscode.Uri>} */
 	const uriByString = new Map();
-	for (const includeGlob of includeGlobs) {
+	const fileUriGroups = await Promise.all(includeGlobs.map((includeGlob) => {
 		const pattern = new vscode.RelativePattern(workspaceFolderUri, includeGlob);
-		let fileUris = [];
-		try {
-			fileUris = await vscode.workspace.findFiles(pattern);
-		} catch {
-			continue;
-		}
+		return vscode.workspace.findFiles(pattern).catch(() => []);
+	}));
+	for (const fileUris of fileUriGroups) {
 		for (const fileUri of fileUris) {
 			uriByString.set(fileUri.toString(), fileUri);
 		}
 	}
 	return [ ...uriByString.values() ]
 		.filter((fileUri) => !shouldExcludeWorkspaceLintUri(fileUri, workspaceFolderUri, excludeGlobs))
-		.sort((uriA, uriB) => uriA.toString().localeCompare(uriB.toString()));
+		.toSorted((uriA, uriB) => uriA.toString().localeCompare(uriB.toString()));
 }
 
 // Returns custom rule configuration for user/workspace
@@ -881,43 +882,43 @@ function isMarkdownDocument (document) {
 function lintWorkspace (logString) {
 	const workspaceFolderUris = (vscode.workspace.workspaceFolders || []).map((folder) => folder.uri);
 	return workspaceFolderUris.reduce(
-			(previousPromise, workspaceFolderUri) => previousPromise.then(() => {
-				logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
-				const fs = new FsWrapper(workspaceFolderUri);
-				const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
-				return getLintWorkspaceTargetUris(configuration, workspaceFolderUri)
-					.then((targetUris) => targetUris.reduce(
-						(targetPromise, targetUri) => targetPromise
-							.then(() => getEffectiveConfigForLintTarget(fs, configuration, {
-								targetUri,
-								workspaceFolderUri,
-								"logWarning": logString
-							}))
-							.then((config) => getOptionsDefault(fs, configuration, config))
-							.then((optionsDefault) => {
-								const parameters = {
-									fs,
-									"argv": [
-										`:${posixPath(targetUri.fsPath)}`,
-										...getConfigFileArguments(configuration)
-									],
-									"directory": posixPath(workspaceFolderUri.fsPath),
-									"logMessage": logString,
-									"logError": logString,
-									"noGlobs": true,
-									"noImport": getNoImport(workspaceFolderUri.scheme),
-									optionsDefault,
-									"optionsOverride": getOptionsOverride()
-								};
-								return markdownlintCli2(parameters)
-									.catch((error) => import("./stringify-error.mjs").then(
-										(stringifyError) => logString(errorExceptionPrefix + stringifyError.default(error))
-									));
-							}),
-						Promise.resolve()
-					))
-					.then(() => logString(""));
-			}),
+		(previousPromise, workspaceFolderUri) => previousPromise.then(() => {
+			logString(`Linting workspace folder "${workspaceFolderUri.toString()}"...`);
+			const fs = new FsWrapper(workspaceFolderUri);
+			const configuration = vscode.workspace.getConfiguration(extensionDisplayName, workspaceFolderUri);
+			return getLintWorkspaceTargetUris(configuration, workspaceFolderUri)
+				.then((targetUris) => targetUris.reduce(
+					(targetPromise, targetUri) => targetPromise
+						.then(() => getEffectiveConfigForLintTarget(fs, configuration, {
+							targetUri,
+							workspaceFolderUri,
+							"logWarning": logString
+						}))
+						.then((config) => getOptionsDefault(fs, configuration, config))
+						.then((optionsDefault) => {
+							const parameters = {
+								fs,
+								"argv": [
+									`:${posixPath(targetUri.fsPath)}`,
+									...getConfigFileArguments(configuration)
+								],
+								"directory": posixPath(workspaceFolderUri.fsPath),
+								"logMessage": logString,
+								"logError": logString,
+								"noGlobs": true,
+								"noImport": getNoImport(workspaceFolderUri.scheme),
+								optionsDefault,
+								"optionsOverride": getOptionsOverride()
+							};
+							return markdownlintCli2(parameters)
+								.catch((error) => import("./stringify-error.mjs").then(
+									(stringifyError) => logString(errorExceptionPrefix + stringifyError.default(error))
+								));
+						}),
+					Promise.resolve()
+				))
+				.then(() => logString(""));
+		}),
 		Promise.resolve()
 	);
 }
@@ -992,16 +993,16 @@ function lint (document) {
 					diagnostics.push(diagnostic);
 				}
 			}
-			})
-			// Publish
-			.then(() => {
-				if (
-					(targetGeneration === diagnosticGeneration) &&
-					(targetLintToken === lintTokenByDocument.get(documentUriString))
-				) {
-					diagnosticCollection.set(document.uri, diagnostics);
-				}
-			});
+		})
+	// Publish
+		.then(() => {
+			if (
+				(targetGeneration === diagnosticGeneration) &&
+				(targetLintToken === lintTokenByDocument.get(documentUriString))
+			) {
+				diagnosticCollection.set(document.uri, diagnostics);
+			}
+		});
 }
 
 // Implements CodeActionsProvider.provideCodeActions to provide information and fix rule violations
@@ -1246,7 +1247,7 @@ function scheduleConfigRefresh (eventUri) {
 		clearTimeout(pendingConfigRefresh.timeout);
 	}
 	pendingConfigRefresh.timeout = setTimeout(() => {
-		const { eventUri: pendingEventUri } = pendingConfigRefresh;
+		const { "eventUri": pendingEventUri } = pendingConfigRefresh;
 		pendingConfigRefresh.timeout = null;
 		pendingConfigRefresh.eventUri = null;
 		clearDiagnosticsAndLintVisibleFiles(pendingEventUri);
@@ -1406,17 +1407,17 @@ function createFileSystemWatchers (workspaceFolderUri) {
 	const workspaceFolderUriString = workspaceFolderUri.toString();
 	workspaceFolderUriToDisposables.set(
 		workspaceFolderUriString,
-			[
-				configWatcher,
-				configWatcher.onDidCreate(scheduleConfigRefresh),
-				configWatcher.onDidChange(scheduleConfigRefresh),
-				configWatcher.onDidDelete(scheduleConfigRefresh),
-				optionsWatcher,
-				optionsWatcher.onDidCreate(scheduleConfigRefresh),
-				optionsWatcher.onDidChange(scheduleConfigRefresh),
-				optionsWatcher.onDidDelete(scheduleConfigRefresh)
-			]
-		);
+		[
+			configWatcher,
+			configWatcher.onDidCreate(scheduleConfigRefresh),
+			configWatcher.onDidChange(scheduleConfigRefresh),
+			configWatcher.onDidDelete(scheduleConfigRefresh),
+			optionsWatcher,
+			optionsWatcher.onDidCreate(scheduleConfigRefresh),
+			optionsWatcher.onDidChange(scheduleConfigRefresh),
+			optionsWatcher.onDidDelete(scheduleConfigRefresh)
+		]
+	);
 }
 
 // Disposes of all file system watchers for the specified workspace folder Uri
