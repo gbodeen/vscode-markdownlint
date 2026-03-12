@@ -108,6 +108,8 @@ const customRuleExtensionPrefixRe = /^\{([^}]+)\}\/(.*)$/iu;
 const driveLetterRe = /^[A-Za-z]:[/\\]/;
 const networkShareRe = /^\\\\[^\\]+\\/;
 const firstSegmentRe = /^\/{1,2}[^/]+\//;
+const windowsDrivePrefixRe = /^([A-Za-z]):(?=\/|$)/u;
+const windowsUncPrefixWithRestRe = /^\/\/([^/]+)\/([^/]+)(.*)$/u;
 
 // Variables
 /** @type {Object.<string, any>} */
@@ -140,6 +142,11 @@ function getDocumentWorkspaceFolderUri (documentUri) {
 	return workspaceFolder ?
 		workspaceFolder.uri :
 		vscode.Uri.joinPath(documentUri, "..");
+}
+
+function getOwningWorkspaceFolderUri (uri) {
+	const workspaceFolder = uri && vscode.workspace.getWorkspaceFolder(uri);
+	return workspaceFolder?.uri || null;
 }
 
 // A Node-like fs object implemented using vscode.workspace.fs
@@ -533,10 +540,29 @@ function getConfigWorkspaceFolderUri (uri, workspaceFolderUri) {
 		return workspaceFolderUri;
 	}
 	if (uri) {
-		return getDocumentWorkspaceFolderUri(uri);
+		return getOwningWorkspaceFolderUri(uri);
 	}
 	const workspaceFolders = vscode.workspace.workspaceFolders || [];
 	return workspaceFolders[0]?.uri || null;
+}
+
+function getScopedConfigMatchPath (uri) {
+	if (!uri || !schemeFileSystemLike.has(uri.scheme)) {
+		return "";
+	}
+	const uriPath = uri.fsPath;
+	if (!uriPath) {
+		return "";
+	}
+	const posixScopedPath = uriPath.replace(/\\/gu, path.posix.sep);
+	const normalizedDrivePath = posixScopedPath.replace(
+		windowsDrivePrefixRe,
+		(match, driveLetter) => `${driveLetter.toLowerCase()}${match.slice(1)}`
+	);
+	return normalizedDrivePath.replace(
+		windowsUncPrefixWithRestRe,
+		(match, host, share, rest) => `//${host.toLowerCase()}/${share.toLowerCase()}${rest}`
+	);
 }
 
 function getScopedConfigRelativePath (uri, workspaceFolderUri) {
@@ -549,8 +575,8 @@ function getScopedConfigRelativePath (uri, workspaceFolderUri) {
 	) {
 		return null;
 	}
-	const workspaceFolderPath = posixPath(workspaceFolderUri.fsPath);
-	const documentPath = posixPath(uri.fsPath);
+	const workspaceFolderPath = getScopedConfigMatchPath(workspaceFolderUri);
+	const documentPath = getScopedConfigMatchPath(uri);
 	if (!workspaceFolderPath || !documentPath) {
 		return null;
 	}
