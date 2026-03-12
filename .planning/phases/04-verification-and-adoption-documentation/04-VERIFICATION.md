@@ -65,6 +65,24 @@ Phase-impacting verdict: **No new phase-4 regressions found in scoped behavior o
 
 ---
 
+## Manual Documentation Clarity Sign-Off
+
+Manual verification performed against current `README.md` documentation wording and examples.
+
+| Manual Check | Requirement | Evidence Reviewed | Outcome |
+|--------------|-------------|-------------------|---------|
+| Ordering semantics are explicit and unambiguous (declaration order + last matching scope wins) | DOCS-01 | `README.md` scoped config bullets, including "last matching scope" precedence statement | PASS |
+| MD007 example clearly distinguishes matching vs non-matching selector behavior | DOCS-02 | `README.md` concrete `MD007` + `**/test/*.md` example and outcome table rows | PASS |
+| Outcome table readability supports adoption decisions without inference | DOCS-01, DOCS-02 | `README.md` "File path / Matching selectors / Effective MD007.indent" outcome table | PASS |
+
+Manual sign-off summary:
+
+- `manual` review confirms scope ordering semantics are readable without implementation knowledge.
+- `DOCS-01` and `DOCS-02` wording remains compatibility-first and aligned with package metadata.
+- `MD007` `outcome` presentation explicitly separates last-match selector behavior from no-match fallback behavior.
+
+---
+
 ## Reproducibility Block
 
 Run in this order:
