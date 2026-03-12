@@ -104,6 +104,7 @@ const sectionSeverityForWarning = "severityForWarning";
 const scopeSelectorNonFileEditors = "<non-file-editors>";
 const applicationConfigurationSections = [ sectionFocusMode ];
 const throttleDuration = 500;
+const configRefreshCoalesceDuration = Math.max(50, Math.floor(throttleDuration / 2));
 const customRuleExtensionPrefixRe = /^\{([^}]+)\}\/(.*)$/iu;
 const driveLetterRe = /^[A-Za-z]:[/\\]/;
 const networkShareRe = /^\\\\[^\\]+\\/;
@@ -127,6 +128,10 @@ let runMap = {};
 let lintingEnabled = true;
 const throttle = {
 	"document": null,
+	"timeout": null
+};
+const pendingConfigRefresh = {
+	"eventUri": null,
 	"timeout": null
 };
 
@@ -1218,6 +1223,28 @@ function clearDiagnosticsAndLintVisibleFiles (eventUri) {
 	lintVisibleFiles();
 }
 
+function cancelPendingConfigRefresh () {
+	if (!pendingConfigRefresh.timeout) {
+		return;
+	}
+	clearTimeout(pendingConfigRefresh.timeout);
+	pendingConfigRefresh.timeout = null;
+	pendingConfigRefresh.eventUri = null;
+}
+
+function scheduleConfigRefresh (eventUri) {
+	pendingConfigRefresh.eventUri = eventUri || null;
+	if (pendingConfigRefresh.timeout) {
+		clearTimeout(pendingConfigRefresh.timeout);
+	}
+	pendingConfigRefresh.timeout = setTimeout(() => {
+		const { eventUri: pendingEventUri } = pendingConfigRefresh;
+		pendingConfigRefresh.timeout = null;
+		pendingConfigRefresh.eventUri = null;
+		clearDiagnosticsAndLintVisibleFiles(pendingEventUri);
+	}, configRefreshCoalesceDuration);
+}
+
 // Lints all visible files
 function lintVisibleFiles () {
 	didChangeVisibleTextEditors(vscode.window.visibleTextEditors);
@@ -1331,7 +1358,7 @@ function didChangeConfiguration (change) {
 		outputLine("Resetting configuration cache due to setting change.");
 		getApplicationConfiguration();
 		clearRunMap();
-		clearDiagnosticsAndLintVisibleFiles();
+		scheduleConfigRefresh();
 	}
 }
 
@@ -1350,17 +1377,17 @@ function createFileSystemWatchers (workspaceFolderUri) {
 	const workspaceFolderUriString = workspaceFolderUri.toString();
 	workspaceFolderUriToDisposables.set(
 		workspaceFolderUriString,
-		[
-			configWatcher,
-			configWatcher.onDidCreate(clearDiagnosticsAndLintVisibleFiles),
-			configWatcher.onDidChange(clearDiagnosticsAndLintVisibleFiles),
-			configWatcher.onDidDelete(clearDiagnosticsAndLintVisibleFiles),
-			optionsWatcher,
-			optionsWatcher.onDidCreate(clearDiagnosticsAndLintVisibleFiles),
-			optionsWatcher.onDidChange(clearDiagnosticsAndLintVisibleFiles),
-			optionsWatcher.onDidDelete(clearDiagnosticsAndLintVisibleFiles)
-		]
-	);
+			[
+				configWatcher,
+				configWatcher.onDidCreate(scheduleConfigRefresh),
+				configWatcher.onDidChange(scheduleConfigRefresh),
+				configWatcher.onDidDelete(scheduleConfigRefresh),
+				optionsWatcher,
+				optionsWatcher.onDidCreate(scheduleConfigRefresh),
+				optionsWatcher.onDidChange(scheduleConfigRefresh),
+				optionsWatcher.onDidDelete(scheduleConfigRefresh)
+			]
+		);
 }
 
 // Disposes of all file system watchers for the specified workspace folder Uri
@@ -1484,6 +1511,7 @@ export function activate (context) {
 	// Cancel any pending operations and dispose of all file system watchers during deactivation
 	context.subscriptions.push({
 		"dispose": () => {
+			cancelPendingConfigRefresh();
 			suppressLint(throttle.document);
 			didChangeWorkspaceFolders({
 				"added": [],
