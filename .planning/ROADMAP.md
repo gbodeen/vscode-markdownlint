@@ -70,4 +70,4 @@ Decimal phases appear between their surrounding integers in numeric order.
 | 1. Config Compatibility and Scoped Schema | 2/2 | Complete   | 2026-03-07 |
 | 2. Deterministic Path-Based Rule Resolution | 3/3 | Complete | 2026-03-11 |
 | 3. Lint Flow Parity and Runtime Reliability | 3/3 | Complete | 2026-03-12 |
-| 4. Verification and Adoption Documentation | 1/3 | In Progress | - |
+| 4. Verification and Adoption Documentation | 2/3 | In Progress|  |
