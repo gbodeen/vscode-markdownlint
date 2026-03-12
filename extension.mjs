@@ -127,8 +127,8 @@ let diagnosticGeneration = 0;
 let runMap = {};
 let lintingEnabled = true;
 const throttle = {
-	"document": null,
-	"timeout": null
+	/** @type {Map<string, NodeJS.Timeout>} */
+	"timeouts": new Map()
 };
 const pendingConfigRefresh = {
 	"eventUri": null,
@@ -1277,24 +1277,44 @@ function clearRunMap () {
 	runMap = {};
 }
 
+function getDocumentUriString (document) {
+	return document?.uri?.toString() || "";
+}
+
 // Suppresses a pending lint for the specified document
 function suppressLint (document) {
-	if (throttle.timeout && (document === throttle.document)) {
-		clearTimeout(throttle.timeout);
-		throttle.document = null;
-		throttle.timeout = null;
+	const documentUriString = getDocumentUriString(document);
+	if (!documentUriString) {
+		return;
 	}
+	const pendingTimeout = throttle.timeouts.get(documentUriString);
+	if (pendingTimeout) {
+		clearTimeout(pendingTimeout);
+		throttle.timeouts.delete(documentUriString);
+	}
+}
+
+function suppressAllLintRequests () {
+	for (const pendingTimeout of throttle.timeouts.values()) {
+		clearTimeout(pendingTimeout);
+	}
+	throttle.timeouts.clear();
 }
 
 // Requests a lint of the specified document
 function requestLint (document) {
 	suppressLint(document);
-	throttle.document = document;
-	throttle.timeout = setTimeout(() => {
-		// Do not use throttle.document in this function; it may have changed
+	const documentUriString = getDocumentUriString(document);
+	if (!documentUriString) {
+		return;
+	}
+	const pendingTimeout = setTimeout(() => {
 		lint(document);
-		suppressLint(document);
+		if (throttle.timeouts.get(documentUriString) === pendingTimeout) {
+			throttle.timeouts.delete(documentUriString);
+		}
 	}, throttleDuration);
+	throttle.timeouts.set(documentUriString, pendingTimeout);
 }
 
 // Reads all application-scoped configuration settings
@@ -1521,7 +1541,7 @@ export function activate (context) {
 	context.subscriptions.push({
 		"dispose": () => {
 			cancelPendingConfigRefresh();
-			suppressLint(throttle.document);
+			suppressAllLintRequests();
 			didChangeWorkspaceFolders({
 				"added": [],
 				"removed": vscode.workspace.workspaceFolders || []
