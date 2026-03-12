@@ -264,6 +264,28 @@ When using `scopes`:
 * Other selectors are validated for compatibility and retained for forward compatibility work.
 * Malformed scope entries are skipped individually and reported as non-fatal warnings.
 
+Concrete `MD007` override example:
+
+```json
+{
+    "markdownlint.config": {
+        "MD007": { "indent": 2 },
+        "scopes": {
+            "**/test/*.md": {
+                "MD007": { "indent": 4 }
+            }
+        }
+    }
+}
+```
+
+Expected outcomes:
+
+| File path | Matching selectors | Effective `MD007.indent` |
+| --- | --- | --- |
+| `docs/guide.md` | none | `2` |
+| `packages/lint/test/rules.md` | `**/test/*.md` | `4` |
+
 When using `extends` in this context:
 
 * File paths referenced by `extends` from configuration files within a workspace are resolved relative to that configuration file.
