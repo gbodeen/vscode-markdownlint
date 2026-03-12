@@ -348,11 +348,12 @@ function scopedConfigCompatibility () {
 	});
 }
 
-// Open README.md, verify overlapping scopes use last-match while global rules remain active
+// Open README.md, verify overlapping scopes use last-match and remain parity-safe with workspace lint
 function scopedConfigPathPrecedence () {
 	return testWrapper((resolve, reject, disposables) => {
 		const configuration = vscode.workspace.getConfiguration("markdownlint");
 		const readmeUri = vscode.Uri.file(path.join(__dirname, "..", "README.md"));
+		const initialTerminals = new Set(vscode.window.terminals);
 		const scopedPrecedenceConfig = {
 			"MD019": false,
 			"scopes": {
@@ -387,8 +388,30 @@ function scopedConfigPathPrecedence () {
 					stopPolling();
 					rejectWait(new Error(`Timed out waiting for ${description}`));
 				}
-			}, pollIntervalMs);
-		});
+				}, pollIntervalMs);
+			});
+		const diagnosticCodesMatch = (diagnostics, expectedCodes) => {
+			const diagnosticCodes = new Set(
+				diagnostics.map((diagnostic) => getDiagnosticCodeValue(diagnostic))
+			);
+			if (diagnosticCodes.size !== expectedCodes.size) {
+				return false;
+			}
+			for (const code of expectedCodes) {
+				if (!diagnosticCodes.has(code)) {
+					return false;
+				}
+			}
+			return true;
+		};
+		const precedenceCodes = new Set([ "MD019", "first-line" ]);
+		const disposeParityTerminals = () => {
+			for (const terminal of vscode.window.terminals) {
+				if (!initialTerminals.has(terminal)) {
+					terminal.dispose();
+				}
+			}
+		};
 		disposables.push({
 			"dispose": stopPolling
 		});
@@ -400,20 +423,26 @@ function scopedConfigPathPrecedence () {
 				// MD019 (should remain enabled by the last matching scope)
 				editBuilder.insert(new vscode.Position(0, 1), " ");
 			})
-				.then(() => configuration.update(
-					"customRules",
-					[ "./test-ui/first-line.cjs" ],
-					vscode.ConfigurationTarget.Workspace
-				))
-				.then(() => waitForDiagnostics((diagnostics) => {
-					const diagnosticCodes = new Set(
-						diagnostics.map((diagnostic) => getDiagnosticCodeValue(diagnostic))
-					);
-					return diagnosticCodes.has("MD019") && diagnosticCodes.has("first-line");
-				}, "MD019 and first-line diagnostics"))
-				.then(() => Promise.all([
-					configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
-					configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace)
+					.then(() => configuration.update(
+						"customRules",
+						[ "./test-ui/first-line.cjs" ],
+						vscode.ConfigurationTarget.Workspace
+					))
+					.then(() => waitForDiagnostics(
+						(diagnostics) => diagnosticCodesMatch(diagnostics, precedenceCodes),
+						"active-document precedence diagnostics (MD019 + first-line)"
+					))
+					.then(() => vscode.commands.executeCommand("markdownlint.lintWorkspace"))
+					.then(() => waitForDiagnostics(
+						(diagnostics) => diagnosticCodesMatch(diagnostics, precedenceCodes),
+						"workspace lint parity diagnostics for the same README target"
+					))
+					.then(() => {
+						disposeParityTerminals();
+					})
+					.then(() => Promise.all([
+						configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace),
+						configuration.update("customRules", undefined, vscode.ConfigurationTarget.Workspace)
 				]))
 				.then(resolve),
 			reject
