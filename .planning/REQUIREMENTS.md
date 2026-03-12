@@ -29,7 +29,7 @@ Requirements for initial release. Each maps to roadmap phases.
 ### Reliability and Performance
 
 - [ ] **PERF-01**: Scoped rule resolution does not introduce noticeable on-type lint responsiveness regressions
-- [ ] **PERF-02**: Config changes invalidate cached resolution state and prevent stale rule application
+- [x] **PERF-02**: Config changes invalidate cached resolution state and prevent stale rule application
 
 ### Verification and Documentation
 
@@ -74,7 +74,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PARI-01 | Phase 3 | Complete |
 | PARI-02 | Phase 3 | Complete |
 | PERF-01 | Phase 3 | Pending |
-| PERF-02 | Phase 3 | Pending |
+| PERF-02 | Phase 3 | Complete |
 | TEST-01 | Phase 4 | Pending |
 | TEST-02 | Phase 4 | Pending |
 | DOCS-01 | Phase 4 | Pending |
