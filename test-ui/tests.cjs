@@ -451,6 +451,118 @@ function scopedConfigPathPrecedence () {
 	});
 }
 
+// Open README.md, apply a burst of config updates, verify latest config controls diagnostics
+function scopedConfigRefreshBurstLatestWins () {
+	return testWrapper((resolve, reject, disposables) => {
+		const configuration = vscode.workspace.getConfiguration("markdownlint");
+		const readmeUri = vscode.Uri.file(path.join(__dirname, "..", "README.md"));
+		const burstConfigOne = {
+			"MD019": false,
+			"scopes": {
+				"**/*": {
+					"MD019": true
+				}
+			}
+		};
+		const burstConfigTwo = {
+			"MD019": true,
+			"scopes": {
+				"**/*": {
+					"MD019": true
+				}
+			}
+		};
+		const burstConfigThree = {
+			"MD019": false,
+			"scopes": {
+				"**/*": {
+					"MD019": false
+				},
+				"**": {
+					"MD019": false
+				}
+			}
+		};
+		let editedDocument = false;
+		let requestedBurstUpdate = false;
+		let burstUpdateApplied = false;
+		let validated = false;
+		let validationInterval = null;
+		const stopValidationPolling = () => {
+			if (!validationInterval) {
+				return;
+			}
+			clearInterval(validationInterval);
+			validationInterval = null;
+		};
+		const maybeResolveLatestState = () => {
+			if (!burstUpdateApplied || validated) {
+				return;
+			}
+			const diagnostics = vscode.languages.getDiagnostics(readmeUri);
+			const hasMd019 = diagnostics.some((diagnostic) => getDiagnosticCodeValue(diagnostic) === "MD019");
+			if (!hasMd019) {
+				validated = true;
+				stopValidationPolling();
+				configuration.update("config", undefined, vscode.ConfigurationTarget.Workspace)
+					.then(resolve, reject);
+			}
+		};
+		disposables.push({
+			"dispose": stopValidationPolling
+		});
+		disposables.push(
+			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
+				callbackWrapper(reject, () => {
+					if (!editedDocument || validated) {
+						return;
+					}
+					const diagnostics = getDiagnostics(diagnosticChangeEvent, "/README.md");
+					const hasMd019 = diagnostics.some((diagnostic) => getDiagnosticCodeValue(diagnostic) === "MD019");
+					if (!requestedBurstUpdate && hasMd019) {
+						requestedBurstUpdate = true;
+						configuration.update("config", burstConfigOne, vscode.ConfigurationTarget.Workspace).then(
+							() => configuration.update("config", burstConfigTwo, vscode.ConfigurationTarget.Workspace),
+							reject
+						).then(
+							() => configuration.update("config", burstConfigThree, vscode.ConfigurationTarget.Workspace),
+							reject
+						).then(
+							() => {
+								burstUpdateApplied = true;
+								maybeResolveLatestState();
+								if (!validationInterval) {
+									validationInterval = setInterval(
+										() => callbackWrapper(reject, maybeResolveLatestState),
+										50
+									);
+								}
+							},
+							reject
+						);
+						return;
+					}
+					if (burstUpdateApplied) {
+						maybeResolveLatestState();
+					}
+				});
+			})
+		);
+		vscode.window.showTextDocument(readmeUri).then(
+			(textEditor) => textEditor.edit((editBuilder) => {
+				// MD019
+				editBuilder.insert(new vscode.Position(0, 1), " ");
+			}),
+			reject
+		).then(
+			() => {
+				editedDocument = true;
+			},
+			reject
+		).then(noop, reject);
+	});
+}
+
 // Run lintWorkspace command
 function lintWorkspace () {
 	return testWrapper((resolve, reject, disposables) => {
@@ -476,12 +588,13 @@ const tests = [
 if (vscode.workspace.workspaceFolders) {
 	tests.push(
 		openEditDiffRevert,
-		dynamicWorkspaceSettingsChange,
-		scopedConfigCompatibility,
-		scopedConfigPathPrecedence,
-		// Run this last because its diagnostics persist after test completion
-		lintWorkspace
-	);
+			dynamicWorkspaceSettingsChange,
+			scopedConfigCompatibility,
+			scopedConfigPathPrecedence,
+			scopedConfigRefreshBurstLatestWins,
+			// Run this last because its diagnostics persist after test completion
+			lintWorkspace
+		);
 }
 
 module.exports = { tests };
