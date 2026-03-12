@@ -249,7 +249,31 @@ describe("scoped-config", () => {
 		t.assert.ok(lintWorkspaceSource.includes("getEffectiveConfigForLintTarget("));
 	});
 
-	test("[PARI-02][windows-drive-normalization] resolves equivalent drive-letter path forms to one match key", (t) => {
+	test("[TEST-02][PARI-02][posix-normalization] resolves POSIX workspace paths to scoped match keys", (t) => {
+		t.plan(4);
+		const {
+			getScopedConfigRelativePath
+		} = loadScopedPathHelpers(extensionSource);
+		const workspaceUri = createFileUri("/repo/workspace");
+		const targetUri = createFileUri("/repo/workspace/docs/guide.md");
+		const scopedConfig = {
+			"MD013": false,
+			"MD041": true,
+			[sectionConfigScopes]: {
+				"docs/**/*.md": {
+					"MD041": false
+				}
+			}
+		};
+		const relativePath = getScopedConfigRelativePath(targetUri, workspaceUri);
+		const result = resolveForFilePath(scopedConfig, relativePath);
+		t.assert.equal(relativePath, "docs/guide.md");
+		t.assert.deepEqual(result.warnings, []);
+		t.assert.equal(result.config.MD013, false);
+		t.assert.equal(result.config.MD041, false);
+	});
+
+	test("[TEST-02][PARI-02][drive-normalization] resolves equivalent drive-letter path forms to one match key", (t) => {
 		t.plan(3);
 		const {
 			getScopedConfigRelativePath
@@ -265,7 +289,7 @@ describe("scoped-config", () => {
 		t.assert.equal(upperCaseRelative, lowerCaseRelative);
 	});
 
-	test("[PARI-02][windows-unc-normalization] resolves equivalent UNC path forms to one match key", (t) => {
+	test("[TEST-02][PARI-02][unc-normalization] resolves equivalent UNC path forms to one match key", (t) => {
 		t.plan(3);
 		const {
 			getScopedConfigRelativePath
@@ -281,7 +305,7 @@ describe("scoped-config", () => {
 		t.assert.equal(uncRelative, posixUncRelative);
 	});
 
-	test("[PARI-02][outside-workspace] keeps global-only behavior outside workspace roots", (t) => {
+	test("[TEST-02][PARI-02][outside-workspace] keeps global-only behavior outside workspace roots", (t) => {
 		t.plan(3);
 		const {
 			getScopedConfigRelativePath
