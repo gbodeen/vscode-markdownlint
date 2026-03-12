@@ -237,7 +237,7 @@ The configuration above might look like the following in VS Code's user settings
 }
 ```
 
-Optional scoped compatibility settings can be declared with `scopes`:
+Optional scoped compatibility settings can be declared with `scopes` as an object where each key is a selector and each value is a partial rule configuration:
 
 ```json
 {
@@ -258,6 +258,8 @@ Optional scoped compatibility settings can be declared with `scopes`:
 When using `scopes`:
 
 * Existing global rule keys remain supported and continue to apply as before.
+* Scope selectors are evaluated in declaration order.
+* If multiple selectors match a file, matching scope overrides are applied in order and the last matching scope that sets a rule key takes precedence.
 * The reserved selector `<non-file-editors>` is used for untitled/non-file editors.
 * Other selectors are validated for compatibility and retained for forward compatibility work.
 * Malformed scope entries are skipped individually and reported as non-fatal warnings.
