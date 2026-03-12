@@ -33,8 +33,8 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Verification and Documentation
 
-- [ ] **TEST-01**: Automated tests cover no-match, single-match, and overlapping-match precedence scenarios
-- [ ] **TEST-02**: Automated tests cover path normalization/parity scenarios (including cross-platform path forms)
+- [x] **TEST-01**: Automated tests cover no-match, single-match, and overlapping-match precedence scenarios
+- [x] **TEST-02**: Automated tests cover path normalization/parity scenarios (including cross-platform path forms)
 - [ ] **DOCS-01**: User documentation includes glob-scoped config format, ordering semantics, and precedence examples
 - [ ] **DOCS-02**: Documentation includes concrete example where global `MD007` is overridden by `**/test/*.md` for matching files
 
@@ -75,8 +75,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PARI-02 | Phase 3 | Complete |
 | PERF-01 | Phase 3 | Complete |
 | PERF-02 | Phase 3 | Complete |
-| TEST-01 | Phase 4 | Pending |
-| TEST-02 | Phase 4 | Pending |
+| TEST-01 | Phase 4 | Complete |
+| TEST-02 | Phase 4 | Complete |
 | DOCS-01 | Phase 4 | Pending |
 | DOCS-02 | Phase 4 | Pending |
 
