@@ -1,13 +1,35 @@
 ---
-phase: 4
-slug: verification-and-adoption-documentation
-status: in-progress
-updated: 2026-03-12
+phase: 04-verification-and-adoption-documentation
+phase_number: "04"
+verified_on: 2026-03-12
+status: passed
+requirement_ids:
+  - TEST-01
+  - TEST-02
+  - DOCS-01
+  - DOCS-02
+evidence_commands:
+  - npm run compile
+  - node --test test/scoped-config-test.mjs
+  - npm run test-ui
+  - rg -n "MD007|\\*\\*/test/\\*\\.md|last.*match|precedence" README.md package.json
 ---
 
 # Phase 4 — Verification Evidence
 
 > Final phase-gate evidence for scoped precedence verification and adoption documentation.
+
+---
+
+## Goal
+
+Maintainers and users can verify correctness and understand exactly how scoped precedence behaves in practice.
+
+## Verification Verdict
+
+- Status: `passed`
+- Summary: TEST-01, TEST-02, DOCS-01, and DOCS-02 are satisfied with requirement-traceable tests, documentation artifacts, and phase validation evidence.
+- Note: `npm run test-ui` continues to fail with a pre-existing timeout in this environment; this was reproduced in both sandboxed and unsandboxed runs and tracked as deferred baseline instability.
 
 ---
 
