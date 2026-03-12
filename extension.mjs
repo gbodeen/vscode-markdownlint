@@ -134,6 +134,8 @@ const pendingConfigRefresh = {
 	"eventUri": null,
 	"timeout": null
 };
+/** @type {Map<string, number>} */
+const lintTokenByDocument = new Map();
 
 // Converts to a POSIX-style path
 // eslint-disable-next-line id-length
@@ -937,6 +939,9 @@ function lint (document) {
 		return;
 	}
 	const diagnostics = [];
+	const documentUriString = document.uri.toString();
+	const targetLintToken = (lintTokenByDocument.get(documentUriString) || 0) + 1;
+	lintTokenByDocument.set(documentUriString, targetLintToken);
 	const targetGeneration = diagnosticGeneration;
 	// Lint
 	markdownlintWrapper(document)
@@ -987,13 +992,16 @@ function lint (document) {
 					diagnostics.push(diagnostic);
 				}
 			}
-		})
-		// Publish
-		.then(() => {
-			if (targetGeneration === diagnosticGeneration) {
-				diagnosticCollection.set(document.uri, diagnostics);
-			}
-		});
+			})
+			// Publish
+			.then(() => {
+				if (
+					(targetGeneration === diagnosticGeneration) &&
+					(targetLintToken === lintTokenByDocument.get(documentUriString))
+				) {
+					diagnosticCollection.set(document.uri, diagnostics);
+				}
+			});
 }
 
 // Implements CodeActionsProvider.provideCodeActions to provide information and fix rule violations
@@ -1349,6 +1357,7 @@ function didSaveTextDocument (document) {
 // Handles the onDidCloseTextDocument event
 function didCloseTextDocument (document) {
 	suppressLint(document);
+	lintTokenByDocument.delete(document.uri.toString());
 	diagnosticCollection.delete(document.uri);
 }
 
