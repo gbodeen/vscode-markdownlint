@@ -70,6 +70,41 @@ function loadScopedConfigHelpers (extensionSource) {
 	return context.__scopedConfigHelpers;
 }
 
+function loadScopedPathHelpers (extensionSource, getWorkspaceFolder = () => null, workspaceFolders = []) {
+	const snippet = [
+		getConstantLine(extensionSource, "schemeFile"),
+		getConstantLine(extensionSource, "schemeVscodeVfs"),
+		getConstantLine(extensionSource, "schemeVscodeTestWeb"),
+		"const schemeFileSystemLike = new Set([",
+		"\tschemeFile,",
+		"\tschemeVscodeVfs,",
+		"\tschemeVscodeTestWeb",
+		"]);",
+		getConstantLine(extensionSource, "windowsDrivePrefixRe"),
+		getConstantLine(extensionSource, "windowsUncPrefixWithRestRe"),
+		getFunctionSource(extensionSource, "getOwningWorkspaceFolderUri"),
+		getFunctionSource(extensionSource, "getConfigWorkspaceFolderUri"),
+		getFunctionSource(extensionSource, "getScopedConfigMatchPath"),
+		getFunctionSource(extensionSource, "getScopedConfigRelativePath"),
+		"globalThis.__scopedPathHelpers = {",
+		"\tgetConfigWorkspaceFolderUri,",
+		"\tgetScopedConfigRelativePath",
+		"};"
+	].join("\n");
+	const context = vm.createContext({
+		path,
+		"vscode": {
+			"workspace": {
+				getWorkspaceFolder,
+				workspaceFolders
+			}
+		}
+	});
+	vm.runInContext(snippet, context);
+	// @ts-ignore
+	return context.__scopedPathHelpers;
+}
+
 const extensionSource = await fs.readFile(extensionFilePath, "utf8");
 const {
 	normalizeScopedConfig,
@@ -97,6 +132,13 @@ function resolveWithoutPathContext (config) {
 		"isNonFileEditor": false,
 		"relativePath": null
 	});
+}
+
+function createFileUri (fsPath) {
+	return {
+		"scheme": "file",
+		fsPath
+	};
 }
 
 describe("scoped-config", () => {
@@ -160,6 +202,106 @@ describe("scoped-config", () => {
 			"MD019": true
 		});
 		t.assert.deepEqual(fileEditorResult.warnings, []);
+	});
+
+	test("[PARI-01][same-file-entrypoint-parity] resolves same file through explicit and inferred workspace context", (t) => {
+		t.plan(4);
+		const workspaceUri = createFileUri("/repo/workspace");
+		const targetUri = createFileUri("/repo/workspace/docs/guide.md");
+		const scopedConfig = {
+			"MD013": false,
+			"MD019": false,
+			[sectionConfigScopes]: {
+				"docs/**/*.md": {
+					"MD019": true
+				}
+			}
+		};
+		const {
+			getConfigWorkspaceFolderUri,
+			getScopedConfigRelativePath
+		} = loadScopedPathHelpers(
+			extensionSource,
+			(uri) => ((uri === targetUri) ? { "uri": workspaceUri } : null),
+			[ { "uri": workspaceUri } ]
+		);
+		const explicitWorkspaceUri = getConfigWorkspaceFolderUri(targetUri, workspaceUri);
+		const inferredWorkspaceUri = getConfigWorkspaceFolderUri(targetUri, null);
+		const explicitResult = resolveForFilePath(
+			scopedConfig,
+			getScopedConfigRelativePath(targetUri, explicitWorkspaceUri)
+		);
+		const inferredResult = resolveForFilePath(
+			scopedConfig,
+			getScopedConfigRelativePath(targetUri, inferredWorkspaceUri)
+		);
+		t.assert.deepEqual(explicitResult.warnings, []);
+		t.assert.deepEqual(inferredResult.warnings, []);
+		t.assert.deepEqual(explicitResult.config, inferredResult.config);
+		t.assert.equal(inferredResult.config.MD019, true);
+	});
+
+	test("[PARI-01][shared-resolver-contract] uses one file-target resolver in active and workspace lint flows", (t) => {
+		t.plan(2);
+		const markdownlintWrapperSource = getFunctionSource(extensionSource, "markdownlintWrapper");
+		const lintWorkspaceSource = getFunctionSource(extensionSource, "lintWorkspace");
+		t.assert.ok(markdownlintWrapperSource.includes("getEffectiveConfigForLintTarget("));
+		t.assert.ok(lintWorkspaceSource.includes("getEffectiveConfigForLintTarget("));
+	});
+
+	test("[PARI-02][windows-drive-normalization] resolves equivalent drive-letter path forms to one match key", (t) => {
+		t.plan(3);
+		const {
+			getScopedConfigRelativePath
+		} = loadScopedPathHelpers(extensionSource);
+		const upperCaseWorkspaceUri = createFileUri("C:\\repo\\workspace");
+		const upperCaseTargetUri = createFileUri("C:\\repo\\workspace\\docs\\guide.md");
+		const lowerCaseWorkspaceUri = createFileUri("c:/repo/workspace");
+		const lowerCaseTargetUri = createFileUri("c:/repo/workspace/docs/guide.md");
+		const upperCaseRelative = getScopedConfigRelativePath(upperCaseTargetUri, upperCaseWorkspaceUri);
+		const lowerCaseRelative = getScopedConfigRelativePath(lowerCaseTargetUri, lowerCaseWorkspaceUri);
+		t.assert.equal(upperCaseRelative, "docs/guide.md");
+		t.assert.equal(lowerCaseRelative, "docs/guide.md");
+		t.assert.equal(upperCaseRelative, lowerCaseRelative);
+	});
+
+	test("[PARI-02][windows-unc-normalization] resolves equivalent UNC path forms to one match key", (t) => {
+		t.plan(3);
+		const {
+			getScopedConfigRelativePath
+		} = loadScopedPathHelpers(extensionSource);
+		const uncWorkspaceUri = createFileUri("\\\\Server\\Share\\repo");
+		const uncTargetUri = createFileUri("\\\\Server\\Share\\repo\\docs\\guide.md");
+		const posixUncWorkspaceUri = createFileUri("//server/share/repo");
+		const posixUncTargetUri = createFileUri("//server/share/repo/docs/guide.md");
+		const uncRelative = getScopedConfigRelativePath(uncTargetUri, uncWorkspaceUri);
+		const posixUncRelative = getScopedConfigRelativePath(posixUncTargetUri, posixUncWorkspaceUri);
+		t.assert.equal(uncRelative, "docs/guide.md");
+		t.assert.equal(posixUncRelative, "docs/guide.md");
+		t.assert.equal(uncRelative, posixUncRelative);
+	});
+
+	test("[PARI-02][outside-workspace] keeps global-only behavior outside workspace roots", (t) => {
+		t.plan(3);
+		const {
+			getScopedConfigRelativePath
+		} = loadScopedPathHelpers(extensionSource);
+		const scopedConfig = {
+			"MD013": false,
+			"MD019": false,
+			[sectionConfigScopes]: {
+				"**/*.md": {
+					"MD019": true
+				}
+			}
+		};
+		const workspaceUri = createFileUri("/repo/workspace");
+		const outsideWorkspaceUri = createFileUri("/repo/other/guide.md");
+		const outsideWorkspaceRelativePath = getScopedConfigRelativePath(outsideWorkspaceUri, workspaceUri);
+		const outsideWorkspaceResult = resolveForFilePath(scopedConfig, outsideWorkspaceRelativePath);
+		t.assert.equal(outsideWorkspaceRelativePath, null);
+		t.assert.deepEqual(outsideWorkspaceResult.warnings, []);
+		t.assert.equal(outsideWorkspaceResult.config.MD019, false);
 	});
 
 	test("[CONF-03] keeps scope selector interpretation literal", (t) => {
