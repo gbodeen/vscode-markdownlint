@@ -390,7 +390,7 @@ describe("scoped-config", () => {
 		t.assert.equal(result.config.MD033, false);
 	});
 
-	test("[RESO-02] scoped matches override global keys for file paths", (t) => {
+	test("[TEST-01][single-match][RESO-02] scoped matches override global keys for file paths", (t) => {
 		t.plan(3);
 		const config = {
 			"MD013": false,
@@ -410,7 +410,7 @@ describe("scoped-config", () => {
 		t.assert.equal(result.config.MD013, false);
 	});
 
-	test("[RESO-03] last matching scoped key wins across overlapping selectors", (t) => {
+	test("[TEST-01][overlapping-match][RESO-03] last matching scoped key wins across overlapping selectors", (t) => {
 		t.plan(3);
 		const config = {
 			"MD007": {
@@ -476,7 +476,7 @@ describe("scoped-config", () => {
 		});
 	});
 
-	test("[RESO-04][no-match] keeps global rules when no file selectors match", (t) => {
+	test("[TEST-01][no-match][RESO-04] keeps global rules when no file selectors match", (t) => {
 		t.plan(2);
 		const config = {
 			"MD013": false,
