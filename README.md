@@ -132,7 +132,7 @@ The following rules can be automatically fixed by moving the cursor to a rule vi
 
 All of a document's violations of the automatically-fixable rules above can be fixed for you.
 
-`markdownlint` registers itself as a [source code formatter](https://code.visualstudio.com/docs/editor/codebasics#_formatting) for Markdown files and can be invoked by the `Format Document`/`editor.action.formatDocument` and `Format Selection`/`editor.action.formatSelection` commands, either from the [Command Palette](https://code.visualstudio.com/docs/getstarted/userinterface#_command-palette) (via `View|Command Palette...` or `Ctrl+Shift+P`/`Ctrl+Shift+P`/`⇧⌘P`) or via the default key bindings of `Shift+Alt+F`/`Ctrl+Shift+I`/`⇧⌥F` (to format the document) and `Ctrl+K Ctrl+F`/`Ctrl+K Ctrl+F`/`⌘K ⌘F` (to format the selection).
+`markdownlint` registers itself as a [source code formatter](https://code.visualstudio.com/docs/editor/codebasics#_formatting) for Markdown files and can be invoked by the `Format Document`/`editor.action.formatDocument` and `Format Selection`/`editor.action.formatSelection` commands, either from the [Command Palette](https://code.visualstudio.com/docs/getstarted/userinterface#_command-palette) (via `View|Command Palette...` or `Ctrl+Shift+P`/`Ctrl+Shift+P`/`⇧⌘P`) or via the default key bindings of `Shift+Alt+F`/`Ctrl+Shift+I`/`⇧⌥F` (to format the document) and `Ctrl+K Ctrl+F`/`Ctrl+K Ctrl+F`/`⌘K ⌘F` (to format the selection). File-backed documents excluded by `markdownlint.lintWorkspaceGlobs` are skipped by formatting.
 To automatically format when saving or pasting into a Markdown document, [configure Visual Studio Code's `editor.formatOnSave` or `editor.formatOnPaste` settings](https://code.visualstudio.com/docs/getstarted/settings#_language-specific-editor-settings) like so:
 
 ```json
@@ -142,7 +142,7 @@ To automatically format when saving or pasting into a Markdown document, [config
 },
 ```
 
-`markdownlint` also contributes the `markdownlint.fixAll` command which fixes a document's violations in one step and can be run from the Command Palette or by [binding the command to a keyboard shortcut](https://code.visualstudio.com/Docs/editor/keybindings).
+`markdownlint` also contributes the `markdownlint.fixAll` command which fixes a document's violations in one step and can be run from the Command Palette or by [binding the command to a keyboard shortcut](https://code.visualstudio.com/Docs/editor/keybindings). File-backed documents excluded by `markdownlint.lintWorkspaceGlobs` are skipped by `markdownlint.fixAll`.
 To automatically fix violations when saving a Markdown document, configure Visual Studio Code's `editor.codeActionsOnSave` setting like so:
 
 ```json
@@ -159,7 +159,7 @@ To lint all Markdown files in the current workspace, run the `markdownlint.lintW
 This will use [`markdownlint-cli2`](https://github.com/DavidAnson/markdownlint-cli2), the same engine that powers the extension, to lint all files and output the results to a new terminal in the "Terminal" panel.
 Results will also appear in the "Problems" panel (`Ctrl+Shift+M`/`Ctrl+Shift+M`/`⇧⌘M`) because of the [problem matcher](https://code.visualstudio.com/docs/editor/tasks#_defining-a-problem-matcher) included with the extension.
 Entries in the "Problems" panel can be clicked to open the corresponding file in the editor.
-To customize the files that are included/excluded when linting a workspace, configure the `markdownlint.lintWorkspaceGlobs` setting (see below) at workspace or user scope.
+To customize the files that are included/excluded when linting a workspace or file-backed Markdown documents in the editor, configure the `markdownlint.lintWorkspaceGlobs` setting (see below) at workspace or user scope.
 
 ### Disable
 
@@ -364,7 +364,7 @@ For information about authoring custom rules, see [the `markdownlint` documentat
 
 ### markdownlint.lintWorkspaceGlobs
 
-The globs used when linting a workspace with the `markdownlint.lintWorkspace` command match VS Code's concept of "Markdown files that matter":
+The globs used by the `markdownlint.lintWorkspace` command and by file-backed document linting in the editor match VS Code's concept of "Markdown files that matter":
 
 ```jsonc
 [
@@ -380,7 +380,7 @@ The globs used when linting a workspace with the `markdownlint.lintWorkspace` co
 ]
 ```
 
-This list can be customized at workspace and user scope to include or exclude additional files and directories.
+This list can be customized at workspace and user scope to include or exclude additional files and directories. Files excluded by this setting are skipped by editor diagnostics, `markdownlint.fixAll`, formatting, and the `markdownlint.lintWorkspace` command.
 For more information about syntax, see the ["Command Line" section of the markdownlint-cli2 documentation](https://github.com/DavidAnson/markdownlint-cli2#command-line).
 
 ## Suppress

@@ -40,7 +40,8 @@
 	"main": "./bundle.js",
 	"browser": "./bundle.web.js",
 	"dependencies": {
-		"markdownlint-cli2": "0.20.0"
+		"markdownlint-cli2": "0.20.0",
+		"micromatch": "4.0.8"
 	},
 	"devDependencies": {
 		"@eslint/js": "9.39.1",
@@ -204,7 +205,7 @@
 					"default": false
 				},
 				"markdownlint.lintWorkspaceGlobs": {
-					"description": "Array of glob expressions to include or ignore when linting the workspace",
+					"description": "Array of glob expressions to include or ignore for workspace and file-backed document linting",
 					"scope": "resource",
 					"type": "array",
 					"items": {

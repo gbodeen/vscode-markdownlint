@@ -15,6 +15,10 @@ const vscode = require("vscode");
 // eslint-disable-next-line no-empty-function
 function noop () {}
 
+function delay (duration) {
+	return new Promise((resolve) => setTimeout(resolve, duration));
+}
+
 function testWrapper (test) {
 	return new Promise((resolve, reject) => {
 		const disposables = [];
@@ -260,6 +264,124 @@ function dynamicWorkspaceSettingsChange () {
 	});
 }
 
+// Open README.md, toggle lintWorkspaceGlobs, verify diagnostics clear and return
+function dynamicLintWorkspaceGlobsChange () {
+	return testWrapper((resolve, reject, disposables) => {
+		const configuration = vscode.workspace.getConfiguration("markdownlint");
+		let edited = false;
+		let phase = 0;
+		disposables.push(
+			vscode.window.onDidChangeActiveTextEditor((textEditor) => {
+				callbackWrapper(reject, () => {
+					if (!textEditor || edited) {
+						return Promise.resolve();
+					}
+					edited = true;
+					assert.ok(textEditor.document.uri.path.endsWith("/README.md"));
+					return textEditor.edit((editBuilder) => {
+						editBuilder.insert(new vscode.Position(0, 1), " ");
+						editBuilder.insert(new vscode.Position(1, 0), "\n");
+					});
+				});
+			}),
+			vscode.languages.onDidChangeDiagnostics((diagnosticChangeEvent) => {
+				callbackWrapper(reject, async () => {
+					const diagnostics = getDiagnostics(diagnosticChangeEvent, "/README.md");
+					if ((diagnostics.length > 0) && (phase === 0)) {
+						phase = 1;
+						await configuration.update(
+							"lintWorkspaceGlobs",
+							[ "CHANGELOG.md" ],
+							vscode.ConfigurationTarget.Workspace
+						);
+					} else if ((diagnostics.length === 0) && (phase === 1)) {
+						phase = 2;
+						await configuration.update(
+							"lintWorkspaceGlobs",
+							[ "README.md" ],
+							vscode.ConfigurationTarget.Workspace
+						);
+					} else if ((diagnostics.length > 0) && (phase === 2)) {
+						resolve();
+					}
+				});
+			})
+		);
+		vscode.window.showTextDocument(vscode.Uri.file(path.join(__dirname, "..", "README.md")))
+			.then(noop, reject);
+	});
+}
+
+// Open excluded README.md, verify fixAll and formatting are no-ops
+function excludedFixAllAndFormatNoop () {
+	return testWrapper((resolve, reject) => {
+		const configuration = vscode.workspace.getConfiguration("markdownlint");
+		configuration.update("lintWorkspaceGlobs", [ "CHANGELOG.md" ], vscode.ConfigurationTarget.Workspace)
+			.then(() => vscode.window.showTextDocument(vscode.Uri.file(path.join(__dirname, "..", "README.md"))))
+			.then((textEditor) => callbackWrapper(reject, async () => {
+				assert.ok(textEditor.document.uri.path.endsWith("/README.md"));
+				await textEditor.edit((editBuilder) => {
+					editBuilder.insert(new vscode.Position(0, 1), " ");
+					editBuilder.insert(new vscode.Position(1, 0), "\n");
+				});
+				await delay(1000);
+				const activeEditor = await vscode.window.showTextDocument(textEditor.document);
+				assert.equal(vscode.languages.getDiagnostics(activeEditor.document.uri).length, 0);
+				const textBefore = activeEditor.document.getText();
+				await vscode.commands.executeCommand("markdownlint.fixAll");
+				assert.equal(activeEditor.document.getText(), textBefore);
+				const end = activeEditor.document.lineAt(activeEditor.document.lineCount - 1).range.end;
+				const edits = await vscode.commands.executeCommand(
+					"vscode.executeFormatRangeProvider",
+					activeEditor.document.uri,
+					new vscode.Range(0, 0, end.line, end.character),
+					{
+						"insertSpaces": true,
+						"tabSize": 2
+					}
+				);
+				assert.ok(!edits || (edits.length === 0));
+				assert.equal(vscode.languages.getDiagnostics(activeEditor.document.uri).length, 0);
+				resolve();
+			}))
+			.then(noop, reject);
+	});
+}
+
+// Open excluded README.md, save changes, verify onSave linting is skipped
+function excludedOnSaveLinting () {
+	return testWrapper((resolve, reject, disposables) => {
+		const configuration = vscode.workspace.getConfiguration("markdownlint");
+		const temporaryFile = path.join(__dirname, "excluded-on-save.md");
+		const temporaryUri = vscode.Uri.file(temporaryFile);
+		disposables.push(
+			{
+				"dispose": () => {
+					fs.rm(temporaryFile).catch(noop);
+				}
+			}
+		);
+		fs.writeFile(temporaryFile, "# Heading\n\n")
+			.then(() => configuration.update("run", "onSave", vscode.ConfigurationTarget.Workspace))
+			.then(() => configuration.update("lintWorkspaceGlobs", [ "README.md" ], vscode.ConfigurationTarget.Workspace))
+			.then(() => vscode.window.showTextDocument(temporaryUri))
+			.then((textEditor) => callbackWrapper(reject, async () => {
+				assert.ok(textEditor.document.uri.path.endsWith("/test-ui/excluded-on-save.md"));
+				await textEditor.edit((editBuilder) => {
+					editBuilder.insert(new vscode.Position(0, 1), " ");
+					editBuilder.insert(new vscode.Position(1, 0), "\n");
+				});
+				await textEditor.document.save();
+				await delay(1000);
+				assert.equal(vscode.languages.getDiagnostics(textEditor.document.uri).length, 0);
+				await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+				await fs.rm(temporaryFile);
+				resolve();
+			}))
+			.then(noop, reject);
+	});
+}
+
 // Run lintWorkspace command
 function lintWorkspace () {
 	return testWrapper((resolve, reject, disposables) => {
@@ -286,6 +408,9 @@ if (vscode.workspace.workspaceFolders) {
 	tests.push(
 		openEditDiffRevert,
 		dynamicWorkspaceSettingsChange,
+		dynamicLintWorkspaceGlobsChange,
+		excludedFixAllAndFormatNoop,
+		excludedOnSaveLinting,
 		// Run this last because its diagnostics persist after test completion
 		lintWorkspace
 	);

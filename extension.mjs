@@ -10,6 +10,7 @@ import { "main" as markdownlintCli2 } from "markdownlint-cli2";
 import { applyFix, applyFixes } from "markdownlint-cli2/markdownlint";
 import { readConfig } from "markdownlint-cli2/markdownlint/promise";
 import helpers from "markdownlint-cli2/markdownlint/helpers";
+import micromatch from "micromatch";
 // eslint-disable-next-line unicorn/no-keyword-prefix
 const { expandTildePath, newLineRe } = helpers;
 import parsers from "markdownlint-cli2/parsers";
@@ -100,11 +101,15 @@ const sectionRun = "run";
 const sectionSeverityForError = "severityForError";
 const sectionSeverityForWarning = "severityForWarning";
 const applicationConfigurationSections = [ sectionFocusMode ];
+const dotOnlySubstitute = "*.{md,markdown}";
 const throttleDuration = 500;
 const customRuleExtensionPrefixRe = /^\{([^}]+)\}\/(.*)$/iu;
 const driveLetterRe = /^[A-Za-z]:[/\\]/;
 const networkShareRe = /^\\\\[^\\]+\\/;
 const firstSegmentRe = /^\/{1,2}[^/]+\//;
+const globNormalizeRe = /\\(?![$()*+?[\]^])/gu;
+const globstarDirectoryRe = /\*\*\/([^/]+)$/u;
+const globWildcardRe = /[*?[\]{}]/u;
 
 // Variables
 /** @type {Object.<string, any>} */
@@ -113,6 +118,7 @@ const applicationConfiguration = {};
 const ruleNameToInformationUri = {};
 /** @type {Map<string, Array<vscode.Disposable>>} */
 const workspaceFolderUriToDisposables = new Map();
+const lintWorkspaceGlobsMatcherMap = new Map();
 let outputChannel = null;
 let outputChannelShown = false;
 let diagnosticCollection = null;
@@ -137,6 +143,139 @@ function getDocumentWorkspaceFolderUri (documentUri) {
 	return workspaceFolder ?
 		workspaceFolder.uri :
 		vscode.Uri.joinPath(documentUri, "..");
+}
+
+// Normalizes markdownlint-cli2-style argv entries
+function normalizeGlobArgument (glob) {
+	if (glob.startsWith(":")) {
+		return glob;
+	}
+	if (glob.startsWith(String.raw`\:`)) {
+		return `${String.raw`\:`
+		}${glob.slice(2).replace(globNormalizeRe, "/")}`;
+	}
+	return (glob.startsWith("#") ? `!${glob.slice(1)}` : glob).replace(globNormalizeRe, "/");
+}
+
+// Returns the relative and absolute document paths for glob matching
+function getDocumentPathInfo (document) {
+	const workspaceFolderUri = getDocumentWorkspaceFolderUri(document.uri);
+	const directory = posixPath(workspaceFolderUri.fsPath);
+	const absolutePath = posixPath(document.uri.fsPath);
+	return {
+		absolutePath,
+		directory,
+		"relativePath": path.posix.relative(directory, absolutePath)
+	};
+}
+
+// Expands directory-like patterns to match files below them
+function expandDirectoryPattern (pattern) {
+	const rawPattern = pattern.startsWith("!") ? pattern.slice(1) : pattern;
+	const normalizedPattern = rawPattern.replace(/\/+$/u, "");
+	if (normalizedPattern.startsWith(":")) {
+		return normalizedPattern;
+	}
+	const match = normalizedPattern.match(globstarDirectoryRe);
+	const baseName = match ? match[1] : path.posix.basename(normalizedPattern);
+	const hasWildcards = globWildcardRe.test(baseName);
+	const hasExtension = Boolean(path.posix.extname(baseName)) && !baseName.startsWith(".");
+	if (!normalizedPattern || hasWildcards || hasExtension) {
+		return normalizedPattern;
+	}
+	return `${normalizedPattern}/**`;
+}
+
+// Creates glob tasks from positive and negative patterns
+function createGlobTasks (patterns) {
+	const tasks = [];
+	let remainingPatterns = patterns.map((pattern) => (
+		pattern.startsWith("!") ?
+			`!${expandDirectoryPattern(pattern)}` :
+			expandDirectoryPattern(pattern)
+	));
+	while (remainingPatterns.length > 0) {
+		const index = remainingPatterns.findIndex((pattern) => pattern.startsWith("!"));
+		if (index === -1) {
+			tasks.push({
+				"ignore": [],
+				"patterns": remainingPatterns
+			});
+			break;
+		}
+		const ignorePattern = remainingPatterns[index].slice(1);
+		for (const task of tasks) {
+			task.ignore.push(ignorePattern);
+		}
+		if (index !== 0) {
+			tasks.push({
+				"ignore": [ ignorePattern ],
+				"patterns": remainingPatterns.slice(0, index)
+			});
+		}
+		remainingPatterns = remainingPatterns.slice(index + 1);
+	}
+	return tasks;
+}
+
+// Returns a cached matcher for lintWorkspaceGlobs
+function getLintWorkspaceGlobsMatcher (configuration, directory) {
+	const argv = (configuration.get(sectionLintWorkspaceGlobs) || []).map((glob) => normalizeGlobArgument(glob));
+	if ((argv.length === 1) && (argv[0] === ".")) {
+		argv[0] = dotOnlySubstitute;
+	}
+	const cacheKey = JSON.stringify([ directory, argv ]);
+	let matcher = lintWorkspaceGlobsMatcherMap.get(cacheKey);
+	if (!matcher) {
+		const literalPaths = new Set();
+		const globPatterns = [];
+		for (const argument of argv) {
+			if (argument.startsWith(":")) {
+				literalPaths.add(posixPath(path.resolve(directory, argument.slice(1))));
+			} else if (argument.startsWith(String.raw`\:`)) {
+				globPatterns.push(`:${argument.slice(2)}`);
+			} else {
+				globPatterns.push(argument);
+			}
+		}
+		matcher = {
+			literalPaths,
+			"tasks": createGlobTasks(globPatterns)
+		};
+		lintWorkspaceGlobsMatcherMap.set(cacheKey, matcher);
+	}
+	return matcher;
+}
+
+// Returns whether a path matches glob patterns by relative or absolute path
+function matchesGlobPatterns (patterns, relativePath, absolutePath) {
+	return (
+		(patterns.length > 0) &&
+		(
+			micromatch.isMatch(relativePath, patterns, { "dot": true }) ||
+			micromatch.isMatch(absolutePath, patterns, { "dot": true })
+		)
+	);
+}
+
+// Returns if the document should be linted based on lintWorkspaceGlobs
+function shouldLintDocument (document) {
+	if (!isMarkdownDocument(document)) {
+		return false;
+	}
+	if (!schemeFileSystemLike.has(document.uri.scheme)) {
+		return true;
+	}
+	const { absolutePath, directory, relativePath } = getDocumentPathInfo(document);
+	const configuration = vscode.workspace.getConfiguration(extensionDisplayName, document.uri);
+	const { literalPaths, tasks } = getLintWorkspaceGlobsMatcher(configuration, directory);
+	if (literalPaths.has(absolutePath)) {
+		return true;
+	}
+	return tasks.some(({ ignore, patterns }) => (
+		matchesGlobPatterns(patterns, relativePath, absolutePath) &&
+		!matchesGlobPatterns(ignore, relativePath, absolutePath)
+	));
 }
 
 // A Node-like fs object implemented using vscode.workspace.fs
@@ -565,6 +704,11 @@ function lint (document) {
 	if (!lintingEnabled || !isMarkdownDocument(document)) {
 		return;
 	}
+	if (!shouldLintDocument(document)) {
+		suppressLint(document);
+		diagnosticCollection.delete(document.uri);
+		return;
+	}
 	const diagnostics = [];
 	const targetGeneration = diagnosticGeneration;
 	// Lint
@@ -707,10 +851,22 @@ function provideCodeActions (document, range, codeActionContext) {
 	return codeActions;
 }
 
+// Returns the active editor if it is still visible
+function getActiveVisibleTextEditor () {
+	const {
+		activeTextEditor,
+		visibleTextEditors
+	} = vscode.window;
+	return activeTextEditor &&
+		visibleTextEditors.some((textEditor) => textEditor.document === activeTextEditor.document) ?
+		activeTextEditor :
+		null;
+}
+
 // Fixes violations of a rule on a line
 function fixLine (lineIndex, fixInfo) {
 	return new Promise((resolve, reject) => {
-		const editor = vscode.window.activeTextEditor;
+		const editor = getActiveVisibleTextEditor();
 		if (editor && fixInfo) {
 			const document = editor.document;
 			const lineNumber = fixInfo.lineNumber || (lineIndex + 1);
@@ -747,10 +903,10 @@ function fixLine (lineIndex, fixInfo) {
 // Fixes all violations in the active document
 function fixAll (ruleNameFilter) {
 	return new Promise((resolve, reject) => {
-		const editor = vscode.window.activeTextEditor;
+		const editor = getActiveVisibleTextEditor();
 		if (editor) {
 			const document = editor.document;
-			if (isMarkdownDocument(document)) {
+			if (shouldLintDocument(document)) {
 				return markdownlintWrapper(document)
 					.then(({ results }) => {
 						const text = document.getText();
@@ -775,7 +931,7 @@ function fixAll (ruleNameFilter) {
 // Formats a range of the document (applying fixes)
 function formatDocument (document, range) {
 	return new Promise((resolve, reject) => {
-		if (isMarkdownDocument(document)) {
+		if (shouldLintDocument(document)) {
 			return markdownlintWrapper(document)
 				.then(({ results }) => {
 					const rangeErrors = results.filter((error) => {
@@ -874,6 +1030,7 @@ function getRun (document) {
 // Clears the map of run settings
 function clearRunMap () {
 	runMap = {};
+	lintWorkspaceGlobsMatcherMap.clear();
 }
 
 // Suppresses a pending lint for the specified document
@@ -888,6 +1045,10 @@ function suppressLint (document) {
 // Requests a lint of the specified document
 function requestLint (document) {
 	suppressLint(document);
+	if (!shouldLintDocument(document)) {
+		diagnosticCollection.delete(document.uri);
+		return;
+	}
 	throttle.document = document;
 	throttle.timeout = setTimeout(() => {
 		// Do not use throttle.document in this function; it may have changed
@@ -1009,6 +1170,7 @@ function disposeFileSystemWatchers (workspaceFolderUri) {
 
 // Handles the onDidChangeWorkspaceFolders event
 function didChangeWorkspaceFolders (changes) {
+	clearRunMap();
 	for (const workspaceFolderUri of changes.removed.map((folder) => folder.uri)) {
 		disposeFileSystemWatchers(workspaceFolderUri);
 	}
